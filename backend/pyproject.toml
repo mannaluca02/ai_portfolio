@@ -1,0 +1,22 @@
+[project]
+name = "backend"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic",
+    "email-validator",
+    "fastapi",
+    "httptools",
+    "openai",
+    "pgvector",
+    "psycopg2-binary",
+    "pydantic-settings",
+    "pytest-asyncio",
+    "python-multipart",
+    "sentence-transformers",
+    "slowapi",
+    "uvicorn",
+    "uvloop",
+    "watchfiles",
+    "websockets",
+]

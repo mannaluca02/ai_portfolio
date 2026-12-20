@@ -1,0 +1,21 @@
+[project]
+name = "ai-portfolio"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "email-validator",
+    "fastapi",
+    "httptools",
+    "openai",
+    "pgvector",
+    "psycopg2-binary",
+    "pydantic-settings",
+    "pytest-asyncio",
+    "pytest-cov",
+    "sentence-transformers",
+    "sqlalchemy",
+    "uvicorn",
+    "uvloop",
+    "watchfiles",
+    "websockets",
+]
