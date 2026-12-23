@@ -45,6 +45,17 @@ describe('project tabs', () => {
     await waitFor(() => expect(document.getElementById('projects-other')).not.toBeNull())
   })
 
+  it('shows the generation process only for the diffusion project', async () => {
+    const ddpm = { ...projects[0], id: 3, name: 'Diffusion fixture', slug: 'project-ddpm-diffusion-model' }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [projects[0], ddpm] }))
+    render(<Projects />)
+    const heading = await screen.findByText('Diffusion fixture')
+    const strips = screen.getAllByAltText(/Vom Modell generiert/)
+    expect(strips).toHaveLength(3)
+    strips.forEach(strip => expect(heading.closest('[data-project-id]')?.contains(strip)).toBe(true))
+    expect(screen.getByText(/Alle Bilder sind generiert/)).toBeDefined()
+  })
+
   it('shows the featured empty state without reserving the all-projects list', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [projects[1]] }))
     render(<Projects />)

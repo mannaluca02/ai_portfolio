@@ -97,6 +97,16 @@
     "empty": "Keine Projekte gefunden.",
     "people": "{count, plural, one {# Person} other {# Personen}}"
   },
+  "DiffusionProcess": {
+    "title": "Vom Rauschen zum Bild",
+    "step": "Schritt",
+    "caption": "Jede Zeile zeigt, wie das Modell in 1'000 Schritten aus reinem Rauschen ein Bild erzeugt. Alle Bilder sind generiert, diese Orte gibt es nicht. Ausgewählte Beispiele, 64 × 64 Pixel, vergrössert.",
+    "alt": {
+      "mountain": "Vom Modell generierter verschneiter Berg, entstanden in sechs gezeigten Schritten aus Rauschen",
+      "forest": "Vom Modell generierter grüner Wald, entstanden in sechs gezeigten Schritten aus Rauschen",
+      "street": "Vom Modell generierte enge Gasse, entstanden in sechs gezeigten Schritten aus Rauschen"
+    }
+  },
   "Skills": {
     "section": "05 · Skills",
     "title": "Fähigkeiten & Expertise",

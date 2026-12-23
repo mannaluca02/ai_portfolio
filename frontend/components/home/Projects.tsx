@@ -5,6 +5,7 @@ import {useTranslations, useLocale} from 'next-intl'
 import { useEffect, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import FadeInSection from '@/components/ui/FadeInSection'
+import DiffusionProcess from '@/components/home/DiffusionProcess'
 
 interface Project {
   id: number
@@ -193,6 +194,8 @@ export default function Projects() {
             <p className="text-lg text-text-secondary-light dark:text-text-secondary-dark leading-relaxed">
               {project.description}
             </p>
+
+            {project.slug === 'project-ddpm-diffusion-model' && <DiffusionProcess />}
 
             {/* Project Meta */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
