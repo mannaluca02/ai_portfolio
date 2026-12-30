@@ -20,11 +20,12 @@ def test_english_abbreviations_and_numbers():
 
 
 def test_english_system_prompt_retains_citation_rules():
+    """Sources are asked for per statement; GeneratorService writes the [N]."""
     generator = object.__new__(GeneratorService)
     prompt = generator._build_system_prompt(language='en')
     assert 'English' in prompt
-    assert '[N]' in prompt
-    assert 'I cannot find that information in my portfolio data.' in prompt
+    assert 'sources lists the numbers of the documents that support the whole sentence' in prompt
+    assert 'found is false and statements is empty' in prompt
 
 
 def test_english_no_information():

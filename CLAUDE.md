@@ -15,7 +15,7 @@ This is a full-stack application with:
 - **Frontend**: Next.js 14+ (App Router) with TypeScript and Tailwind CSS
 - **Backend**: FastAPI (Python 3.13+) with RAG-based chatbot
 - **Database**: PostgreSQL with pgvector extension (hosted on Supabase)
-- **ML Models**: bge-m3 (1024-dim embeddings), OpenAI gpt-4o-mini
+- **ML Models**: bge-m3 (1024-dim embeddings), OpenAI gpt-6-luna
 
 ### Key Components
 
@@ -57,7 +57,8 @@ The chatbot supports two modes:
 2. **Natural Mode** (intelligent, uses OpenAI):
   - Query → Embedding → pgvector search → LLM generation with source citations → Semantic verification → Response with clickable links
   - ~2.8-3.2s response time
-  - LLM MUST cite sources with [1], [2], [3]
+  - The LLM returns statements with their source numbers; `generator_service.py`
+    writes the [1], [2], [3] citations, so no sentence can lack one
   - Responses are verified against source material to prevent hallucinations
 
 ## Database
@@ -141,7 +142,7 @@ psql -f backend/database/supabase-script.sql
 - 50 requests per day per IP
 - 400 requests per month per IP
 - ~2.8-3.2s response time
-- Token Limit: Max 300 tokens per LLM response
+- Token Limit: Max 500 tokens per LLM response (JSON included)
 
 **Listen Mode** (search-only, currently disabled in frontend):
 
@@ -160,7 +161,7 @@ psql -f backend/database/supabase-script.sql
 
 - **Embeddings**: BAAI/bge-m3 (multilingual, 1024 dimensions)
 - **Vector Search**: pgvector with HNSW indices
-- **LLM**: OpenAI gpt-4o-mini with strict source citation requirements
+- **LLM**: OpenAI gpt-6-luna via the Responses API, with structured output
 - **ORM**: SQLAlchemy 2.0
 - **API Framework**: FastAPI 0.118.2
 - **Deployment**: Backend on Railway (paid Hobby plan, 5 CHF per month), database on
@@ -184,7 +185,10 @@ put the project to sleep.
 That endpoint executes `SELECT 1`, so the ping reaches the database rather than
 just the backend, and it is excluded from rate limiting. The route returns 503
 when the backend answers but reports the database as disconnected, because a
-reachable backend with a dead database is the failure worth seeing.
+reachable backend with a dead database is the failure worth seeing. It does the
+same when OpenAI does not answer: the endpoint asks the configured model one
+short question and keeps the result for 10 minutes. A retired model, a revoked
+key or used-up credit would otherwise only turn every answer into a fallback.
 
 Notes:
 
@@ -205,6 +209,9 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 
 - `DATABASE_URL`: PostgreSQL connection string
 - `OPENAI_API_KEY`: OpenAI API key
+- `OPENAI_MODEL`: Model that writes the answers (default: `gpt-6-luna`)
+- `OPENAI_REASONING_EFFORT`: `none` by default; empty for models that do not
+  accept the parameter
 - `BGE_MODEL_PATH`: Path to bge-m3 model (default: `./app/ml_models/bge-m3`)
 - `RATE_LIMIT_NATURAL_DAILY`: Daily limit for natural mode (default: 50)
 - `RATE_LIMIT_NATURAL_MONTHLY`: Monthly limit for natural mode (default: 400)
@@ -216,14 +223,16 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 
 ## Anti-Hallucination Strategy
 
-1. **Source Citation Requirement**: LLM must cite every fact with [1], [2], [3]
+1. **Source Citation Requirement**: LLM must name the source of every statement
 2. **Semantic Verification**: Compare LLM response embeddings against source embeddings
 3. **Confidence Threshold**: 55% similarity, per sentence, and the weakest
   sentence decides. Calibrated with `backend/scripts/calibrate_verifier.py`;
   0.60 rejected half of the true claims.
 4. **Fallback**: On verification failure, show at most two portfolio excerpts,
   each shortened to its first sentence and introduced as unverified. The gate
-  is calibrated with `backend/scripts/calibrate_excerpts.py`.
+  is calibrated with `backend/scripts/calibrate_excerpts.py`. Every fallback
+  records why in the log and in `metadata.fallback_reason`; when OpenAI is
+  unreachable, the visitor is told so instead.
 5. **Derived values are computed, never stored**: the age comes from
   `contact_info.birth_date` at request time, and the date itself is kept out of
   the evidence the model sees (`document_service.DERIVED_FIELDS`).
@@ -236,7 +245,8 @@ the two calibration scripts.
 
 - **Singleton Pattern**: Embedding service loads model once and reuses it
 - **Dependency Injection**: Database sessions injected via FastAPI dependencies
-- **Async/Await**: All API endpoints are async for better performance
+- **Async/Await**: API endpoints are async, except `/api/health`: its checks
+  wait for the network, so FastAPI runs it in the threadpool
 - **Error Handling**: Comprehensive logging at INFO level by default
 
 ## File Locations

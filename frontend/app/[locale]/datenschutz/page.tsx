@@ -137,7 +137,7 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                   Funktionsweise
                 </p>
                 <p>
-                  Der Chatbot auf dieser Website nutzt die OpenAI API (GPT-3.5 Turbo) zur
+                  Der Chatbot auf dieser Website nutzt die OpenAI API zur
                   Beantwortung von Fragen über mein Portfolio. Ihre Anfragen werden an
                   OpenAI übermittelt und verarbeitet.
                 </p>
