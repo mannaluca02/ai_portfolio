@@ -257,6 +257,22 @@ def test_public_source_labels_resolve_to_reviewed_records():
     assert all("phone" not in row for row in records)
 
 
+def test_english_questions_mirror_every_reviewed_german_one():
+    """Both sets are compared with each other, so a label changed in only one of
+    them would look like a difference between the languages."""
+    def labels(name):
+        dataset = eval_chat.Dataset.model_validate_json((eval_chat.DEFAULT_DATASET.parent / name).read_bytes())
+        return {q.id: (q.expected_outcome, set(q.expected_sources)) for q in dataset.questions if q.reviewed}
+    assert labels("golden_questions.en.json") == labels("golden_questions.json")
+
+
+def test_the_set_contains_questions_that_must_not_be_answered():
+    """Without them, a change that answers everything looks like an improvement."""
+    dataset = eval_chat.Dataset.model_validate_json(eval_chat.DEFAULT_DATASET.read_bytes())
+    traps = [q for q in dataset.questions if q.reviewed and q.expected_outcome == "no_information"]
+    assert len(traps) >= 10
+
+
 def test_production_log_questions_are_present_verbatim_and_reviewed():
     """The owner's real 2026-09-10 log is the primary regression target."""
     dataset = eval_chat.Dataset.model_validate_json(eval_chat.DEFAULT_DATASET.read_bytes())
