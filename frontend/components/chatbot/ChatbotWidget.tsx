@@ -236,8 +236,13 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                               setTimeout(() => {
                                 const link = source.link.replace('#', '')
 
+                                // An overview has no entry of its own, only the section it sums up
+                                if (link.endsWith('-overview')) {
+                                  document.getElementById(link.split('-')[0])
+                                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                }
                                 // Check if it's a skills link (no accordion, just scroll to section)
-                                if (link.includes('skill')) {
+                                else if (link.includes('skill')) {
                                   const skillsSection = document.getElementById('skills')
                                   if (skillsSection) {
                                     skillsSection.scrollIntoView({ behavior: 'smooth', block: 'start' })

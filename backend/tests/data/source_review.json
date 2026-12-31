@@ -1,6 +1,6 @@
 {
   "review_date": "2026-12-31",
-  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out.",
+  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out. The three overviews are no rows but computed from the tables named in computed_from.",
   "urls": [
     "https://www.lucamanna.ch/api/projects",
     "https://www.lucamanna.ch/api/work-experiences",
@@ -548,6 +548,47 @@
       "anchor": "yfu-exchange-usa",
       "created_at": "2025-10-12T13:04:10.353498",
       "updated_at": "2026-09-12T22:29:53.627871"
+    },
+    {
+      "table": "skills",
+      "id": 7,
+      "name": "TypeScript",
+      "skill_level": "Intermediate",
+      "category": "Frontend",
+      "years_of_experience": "3.0",
+      "description": "Type-safe JavaScript",
+      "slug": "skill-typescript",
+      "section": "skills",
+      "anchor": "typescript",
+      "created_at": "2025-10-10T19:02:26.486173",
+      "updated_at": "2026-09-12T22:29:51.241636"
+    },
+    {
+      "table": "overview",
+      "slug": "skills-overview",
+      "name": "Skills im Überblick",
+      "computed_from": [
+        "skills"
+      ]
+    },
+    {
+      "table": "overview",
+      "slug": "projects-overview",
+      "name": "Projekte im Überblick",
+      "computed_from": [
+        "projects"
+      ]
+    },
+    {
+      "table": "overview",
+      "slug": "profile-overview",
+      "name": "Kurzprofil",
+      "computed_from": [
+        "contact_info",
+        "education",
+        "work_experiences",
+        "languages"
+      ]
     }
   ]
 }

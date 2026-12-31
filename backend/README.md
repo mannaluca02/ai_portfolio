@@ -211,6 +211,7 @@ python scripts/test_verifier_service.py
 - Performs semantic search using pgvector
 - Cosine similarity matching
 - Searches across 9 portfolio tables
+- Twelve rows for an answer, five for listen mode
 - English questions get the translated rows
 
 ### 3. Generator Service
@@ -222,6 +223,12 @@ python scripts/test_verifier_service.py
 - Word and number rules for figures, names, levels and states (`claim_rules.py`)
 - Similarity thresholds: `VERIFICATION_THRESHOLD` (German) and `VERIFICATION_THRESHOLD_EN`
 - Unsupported statements are left out of the answer
+
+### 5. Overview Service
+- One computed sentence per list: skills by category and level, projects by type and state, languages
+- A short profile from the current rows
+- A statement that cites such a list is replaced by its computed sentence
+- Read once a day per language, so a change to the data needs a restart
 
 ## Database Models
 

@@ -40,6 +40,7 @@ class IntentService:
     CONTACT_KEYWORDS = (
         "kontakt", "kontaktieren", "erreichen", "erreichbar", "email", "e-mail",
         "mail", "github", "linkedin", "twitter", "social", "socials", "profil", "link", "links",
+        "contact", "reach", "get in touch", "profile",
     )
     TECH_EXPERIENCE_KEYWORDS = (
         "erfahrung mit", "erfahrung in", "kann", "kennt", "kenntnisse", "beherrscht",
@@ -64,6 +65,10 @@ class IntentService:
         "alt", "alter", "geboren", "geburtstag", "geburtsdatum", "jahrgang",
         "age", "how old", "born", "wohnt", "wohnort", "lebt", "wer ist", "wer bist",
         "ueber dich", "über dich", "vorstellen",
+        "live", "lives", "who is", "who are", "about you", "about yourself", "introduce",
+        # What he is looking for stands in the same row.
+        "verfügbar", "verfügbarkeit", "available", "availability", "sucht", "looking for", "praktikum", "praktika",
+        "internship", "internships", "werkstudent", "werkstudentin", "werkstudentenstelle", "working student",
     )
     # Spoken languages only. Word boundaries keep "Programmiersprache" out, so a
     # question about programming languages still routes to skills and projects.
@@ -76,6 +81,7 @@ class IntentService:
         "hobby", "hobbys", "hobbies", "freizeit", "freizeitaktivität", "privat",
         "privatleben", "sport", "sportlich", "interessen", "interesse",
         "ausgleich", "nebenbei", "neben der arbeit", "neben dem studium",
+        "free time", "spare time",
     )
     CERTIFICATE_KEYWORDS = (
         "zertifikat", "zertifikate", "certificate", "zertifizierung", "zertifiziert",

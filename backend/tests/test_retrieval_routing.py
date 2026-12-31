@@ -218,5 +218,40 @@ def test_age_questions_keep_profile_evidence_on_topic(question):
     assert set(intent.tables) == TABLES
 
 
+@pytest.mark.parametrize("question", [
+    "Ist Luca verfügbar?", "Is he available?", "Sucht Luca ein Praktikum?", "Is he looking for an internship?",
+    "Ist er offen für Praktika?", "Wonach sucht er?", "Hat er Interesse an einer Stelle als Werkstudent?",
+])
+def test_questions_about_availability_lead_to_the_profile(question):
+    """Only that row says what he is looking for, and it was damped as a profile row."""
+    assert IntentService().detect_intent(question).boost_factors["contact_info"] > 1
+
+
+@pytest.mark.parametrize("question,table", [
+    ("How can I contact Luca?", "contact_info"), ("How do I reach him?", "social_links"),
+    ("Where does he live?", "contact_info"), ("Who is Luca?", "contact_info"), ("Tell me about yourself", "contact_info"),
+    ("What does he do in his free time?", "hobbies"),
+])
+def test_english_questions_lift_the_damped_tables_as_well(question, table):
+    """Damped rows are never quoted as an excerpt, and the keywords were German only."""
+    assert IntentService().detect_intent(question).boost_factors[table] >= 1
+
+
+def found(slug, table, similarity):
+    return SearchResult(slug, table, slug, "", slug, table, slug, similarity, {})
+
+
+def test_the_closest_rows_are_never_ranked_out(retriever):
+    """"Welche agilen Methoden kennt er?" lifts the projects, and all fifteen of them
+    stood before the one skill that is closest to the question."""
+    projects = [found(f"project-{n}", "projects", 0.40) for n in range(15)]
+    skill = found("agile", "skills", 0.45)
+    retriever._search_table.side_effect = lambda table, *args: {"projects": projects, "skills": [skill]}.get(table, [])
+    results = retriever.search("Welche agilen Methoden kennt er?", limit=12, use_mmr=False)
+    assert len(results) == 12
+    # Still behind the projects, because the order follows the intent.
+    assert results[-1] is skill
+
+
 def test_old_projects_are_not_personal_age_questions():
     assert IntentService().detect_intent('Show old projects').boost_factors['contact_info'] < 1

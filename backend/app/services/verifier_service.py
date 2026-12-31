@@ -3,6 +3,9 @@
 A sentence is supported when one cited row does not contradict its words and
 figures (claim_rules) and makes a statement that is close enough to it
 (embeddings). This is a conservative check, not a proof of factual truth.
+
+A sentence about all rows together cites a list. It is not checked but replaced,
+because the list already says how many there are and which (claim_rules.Listing).
 """
 import logging
 import re
@@ -15,6 +18,7 @@ import numpy as np
 from app.config import settings
 from app.services.claim_rules import (
     ADDRESS,
+    CONNECTING_WORDS,
     LEVEL,
     STEM_LENGTH,
     WORD,
@@ -23,6 +27,7 @@ from app.services.claim_rules import (
     agrees,
     contradiction,
     figures,
+    in_words_of,
     own_words,
     shares_a_figure,
     talks_about_state,
@@ -44,23 +49,6 @@ from app.services.retriever_service import SearchResult
 from app.services.sentence_service import split_sentences
 
 logger = logging.getLogger(__name__)
-
-# Words that only connect the owner with a skill or a project. "Luca nutzt Python"
-# says nothing beyond the name of that row, "Luca unterrichtet Python" does.
-CONNECTING_WORDS = frozenset("""
-kennt kennen nutzt nutzte verwendet verwendete setzt setzte eingesetzt arbeitet arbeitete gearbeitet beherrscht
-umgehen programmieren programmiert programmierte entwickelt entwickelte gebaut baute erstellt erstellte gemacht machte
-umgesetzt erhalten erhielt bestanden absolviert absolvierte abgeschlossen ausgezeichnet eingestuft verfügt besitzt
-bringt kommt spricht nahm teilgenommen beteiligt tätig zuständig bietet umfasst enthält basiert dient gilt stammt
-befindet heisst lautet zählt gehört gehören ermöglicht erreichbar finden begann begonnen startete dauert dauerte läuft
-erfahrung erfahrungen kenntnis kenntnisse fähigkeit fähigkeiten projekt projekte projekten einsatz jahr jahre jahren
-technologie sprache programmiersprache werkzeug
-knows know familiar uses used works worked working experienced program programming skilled develop developed built build
-made created obtained received completed passed named holds speaks speak rated listed began started took part joined
-participated lasted runs called serves served offers provides based include includes contains covers handles handled
-find found reached available belongs experience knowledge skill skills project projects year years technology language
-tool
-""".split())
 
 
 class VerificationResult:
@@ -89,27 +77,34 @@ class VerifierService:
         self.verification_threshold = settings.VERIFICATION_THRESHOLD
 
     def verify_statements(self, statements: Sequence[Statement], sources: list[SearchResult], *,
-                          threshold: float | None = None, language: str = "de") -> VerificationResult:
+                          threshold: float | None = None, language: str = "de", question: str = "") -> VerificationResult:
         """Check each statement on its own. `details` keeps their order.
 
         Every sentence of a statement needs a cited row that supports it alone.
-        `sources` of a detail lists the rows that do, by their number.
+        `sources` of a detail lists the rows that do, by their number, and
+        `sentence` is what the visitor may read. The question supports nothing, it
+        only decides whether the short form of a list is enough.
         """
         threshold = self.verification_threshold if threshold is None else threshold
-        evidence = [source.evidence_text() for source in sources]
+        evidence = [source.evidence_parts() for source in sources]
         if not statements or not sources:
             return VerificationResult(False, 0.0, [{"error": "Missing answer or sources"}])
-        if any(not text.strip() for text in evidence):
+        if any(not text.strip() for parts in evidence for _, text in parts):
             return VerificationResult(False, 0.0, [{"error": "Missing evidence text"}])
         corpus = Corpus(cached_subject_names(), cached_corpus_entities(), cached_corpus_vocabulary())
-        checks = [[[self._prepare(sentence.strip(" .!?"), row, sources[row - 1].table, evidence[row - 1], corpus, language)
-                    for row in statement.sources]
+        lists = [[row for row in statement.sources if sources[row - 1].listing] for statement in statements]
+        checks = [[] if listed else
+                  [[self._prepare(sentence.strip(" .!?"), row, table, text, corpus, language)
+                    for row in statement.sources for table, text in evidence[row - 1]]
                    for sentence in split_sentences(statement.text, language)]
-                  for statement in statements]
+                  for statement, listed in zip(statements, lists)]
         self._compare([check for sentences in checks for rows in sentences for check in rows if check.passages])
         details = []
-        for number, (statement, sentences) in enumerate(zip(statements, checks), 1):
+        for number, (statement, sentences, listed) in enumerate(zip(statements, checks, lists), 1):
             detail = self._judge(statement, sentences, threshold)
+            if listed:
+                text = in_words_of([sources[row - 1].listing for row in listed], statement.text, corpus, question)
+                detail = {"sentence": text, "similarity": 1.0, "is_verified": True, "sources": listed, "reason": ""}
             details.append(detail)
             if not detail["is_verified"]:
                 logger.info("Statement %d of %d is not supported: %s (similarity %.2f)",

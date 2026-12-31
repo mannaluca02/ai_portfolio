@@ -33,6 +33,8 @@ This is a full-stack application with:
   - `generator_service.py`: LLM response generation with strict source citation
   - `verifier_service.py`: Checks every statement against the rows it cites
   - `claim_rules.py`: Word and number rules of that check, without embeddings
+  - `overview_service.py`: Computed sentences about all rows (lists and counts) and
+    a short profile
   - `chatbot_service.py`: Orchestrates the RAG pipeline
   - `document_service.py`: Canonical row text for embeddings and evidence, and its single passages
   - `translation_service.py`: English texts for the site and the chatbot's evidence
@@ -62,10 +64,16 @@ The chatbot supports two modes:
   - Query → Embedding → pgvector search → Return matched sources
   - No LLM involved, ~0.3-0.4s response time
 2. **Natural Mode** (intelligent, uses OpenAI):
-  - Query → Embedding → pgvector search → LLM generation with source citations → Semantic verification → Response with clickable links
+  - Query → Embedding → pgvector search (twelve rows) plus overviews → LLM generation with source citations → Semantic verification → Response with clickable links
   - ~2.8-3.2s response time
   - The LLM returns statements with their source numbers; `chatbot_service.py`
-    writes the [1], [2], [3] citations of the verified ones, so none can lack one
+    writes the [1], [2], [3] citations of the verified ones, so none can lack one,
+    and counts them from 1
+  - What concerns all rows ("Wie viele Projekte?", "Welche Skills?") is no search
+    result. `overview_service.py` computes one sentence per list. The LLM chooses
+    among them, and the visitor reads the computed sentence, not the LLM's own
+  - The overviews are read once a day. After a change to the data, restart the
+    backend
   - Responses are verified against source material to prevent hallucinations
   - English questions are searched on the German embeddings, but the evidence is
     the translated row (`content_translations`), for the model and the verifier
@@ -235,13 +243,15 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 1. **Source Citation Requirement**: LLM must name the source of every statement
 2. **Word and number rules** (`claim_rules.py`): a cited row must not contradict
   the statement. Figures, names, skill levels, "finished" versus "ongoing" and
-  negations are compared as text, because embeddings hardly see them.
+  negations are compared as text, because embeddings hardly see them. One row
+  never speaks for the others: "his only project" or "5 hackathons" need a list.
 3. **Semantic Verification**: the statement is compared with the single passages
   of the row it cites, not with the whole row, and the closest passage decides.
   Thresholds: 0.55 for German, 0.60 for English (measured, see `config.py` and
   `backend/scripts/calibrate_verifier.py`).
 4. **Partial answers**: an unsupported statement is left out. If the first one
-  fails, which answers the question, there is no answer but the fallback.
+  fails, which answers the question, there is no answer but the fallback, unless
+  a computed sentence (see 7) can open it instead.
 5. **Fallback**: On verification failure, show at most two portfolio excerpts,
   each shortened to its first sentence and introduced as unverified. The gate
   is calibrated with `backend/scripts/calibrate_excerpts.py`. Every fallback
@@ -251,6 +261,12 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
   `contact_info.birth_date` at request time, and the date itself is kept out of
   the evidence the model sees (`document_service.DERIVED_FIELDS`). The length of
   a job and whether an entry is over or has expired are computed the same way.
+7. **Counts and lists are written by the code** (`overview_service.py`): a
+  statement that cites a list is replaced by its computed sentence, true or not.
+  This is as short as the statement (the count, or the entries it names), and
+  complete as soon as the statement says anything that is not on the list or the
+  question asks for a name that is not. The profile is no list, its rows are
+  checked like all others.
 
 This is a check, not a proof. Of sentences written to be plausible but false it
 still accepts about one in eight, mostly swapped roles or opposites that use the

@@ -110,6 +110,7 @@ ai_portfolio/
 │   │   │   ├── generator_service.py    # LLM Response Generation
 │   │   │   ├── verifier_service.py     # Semantic Verification
 │   │   │   ├── claim_rules.py          # Word and Number Rules of the Verification
+│   │   │   ├── overview_service.py     # Computed Lists, Counts and Short Profile
 │   │   │   ├── link_service.py         # Link Generation
 │   │   │   └── rate_limiter_service.py # Rate Limiting Logic
 │   │   ├── models/              # Database Models (SQLAlchemy)
@@ -220,7 +221,7 @@ ai_portfolio/
 2. Rate Limiting Check
 3. Query Validation & Blockwords Filter
 4. Embedding Generation (bge-m3)
-5. Similarity Search in PostgreSQL (pgvector)
+5. Similarity Search in PostgreSQL (pgvector), dazu berechnete Überblicke (Listen, Anzahlen, Kurzprofil)
 6. Context Building mit Metadaten
 7. LLM Response Generation (OpenAI, jede Aussage mit Quelle)
 8. Semantic Verification (Anti-Hallucination)

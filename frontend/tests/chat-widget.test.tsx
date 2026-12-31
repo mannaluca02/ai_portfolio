@@ -45,6 +45,23 @@ it('shows a verified answer with its sources', async () => {
   expect(screen.getByText(/BSc Data Science/)).toBeTruthy()
 })
 
+it.each([
+  ['skills', 'skills-overview'], ['projects', 'projects-overview'], ['about', 'profile-overview'],
+])('scrolls to the section %s for the overview %s, which has no entry of its own', async (section, slug) => {
+  const target = document.body.appendChild(Object.assign(document.createElement('section'), { id: section }))
+  Object.defineProperty(target, 'scrollIntoView', { value: vi.fn() })
+  answer({
+    answer: 'Luca hat an 15 Projekten gearbeitet [1].', outcome: 'answered', confidence: 1,
+    verification: { is_verified: true, confidence: 1 },
+    sources: [{ index: 1, title: 'Im Überblick', table: 'overview', section, slug, similarity: 0 }],
+  })
+  await ask()
+  fireEvent.click(screen.getByText(/\[1\] Im Überblick/))
+  await waitFor(() => expect(target.scrollIntoView).toHaveBeenCalled())
+  expect(window.location.hash).toBe('')
+  target.remove()
+})
+
 it('shows the unverified excerpt fallback as excerpts, not as an answer', async () => {
   answer({
     answer: 'Dafür habe ich keine geprüfte Antwort. Das kommt deiner Frage am nächsten:\n• IT-Supporter bei Novartis: Lehrstelle als Betriebsinformatiker EFZ. [1]',
