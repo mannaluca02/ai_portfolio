@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "corpus_version": "production-log-2026-09-10+public-api-review-2026-09-11+birth-date-2026-09-12+languages-2026-09-13+public-api-review-2026-12-31",
-  "notes": "English translations of all reviewed German questions, preserving source labels. These are translated evaluation cases, not original visitor logs. Sources of the table overview are computed from all rows by overview_service and accepted where such a list or profile answers the question.",
+  "corpus_version": "production-log-2026-09-10+public-api-review-2026-09-11+birth-date-2026-09-12+languages-2026-09-13+public-api-review-2026-12-31+cv-facts-migrations-13-14",
+  "notes": "English translations of all reviewed German questions, preserving source labels. These are translated evaluation cases, not original visitor logs. Sources of the table overview are computed from all rows by overview_service and accepted where such a list or profile answers the question. The cv* entries and trap08 ask about what migration_13_cv_facts.sql and migration_14_job_and_ml_skills.sql add, so both have to run first.",
   "questions": [
     {
       "id": "log01",
@@ -79,6 +79,14 @@
         {
           "table": "education",
           "slug": "edu-informatiker-efz-novartis"
+        },
+        {
+          "table": "work_experiences",
+          "slug": "work-fundyour-club-2024"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -168,6 +176,14 @@
         {
           "table": "projects",
           "slug": "project-ddpm-diffusion-model"
+        },
+        {
+          "table": "skills",
+          "slug": "skill-pytorch"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "required_answer_fragments": [
@@ -336,6 +352,14 @@
         {
           "table": "projects",
           "slug": "project-ddpm-diffusion-model"
+        },
+        {
+          "table": "skills",
+          "slug": "skill-pytorch"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log.",
@@ -370,6 +394,10 @@
         {
           "table": "projects",
           "slug": "project-ddpm-diffusion-model"
+        },
+        {
+          "table": "skills",
+          "slug": "skill-pytorch"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log.",
@@ -676,6 +704,118 @@
       "notes": "Label derived from the public portfolio APIs on 2026-12-31. The exchange year is only recorded as a certificate and never uses the word abroad."
     },
     {
+      "id": "cv01",
+      "question": "When will Luca graduate?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "education",
+          "slug": "edu-bsc-data-science-fhnw"
+        }
+      ],
+      "required_answer_fragments": [
+        "2028"
+      ],
+      "forbidden_answer_fragments": [],
+      "notes": "Expected, not achieved. The apprenticeship and the vocational baccalaureate have end dates as well."
+    },
+    {
+      "id": "cv02",
+      "question": "What is Luca's grade average in his studies?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "education",
+          "slug": "edu-bsc-data-science-fhnw"
+        }
+      ],
+      "required_answer_fragments": [
+        "5.4"
+      ],
+      "forbidden_answer_fragments": [],
+      "notes": "The apprenticeship (5.5) and the vocational baccalaureate (5.0) have grades as well."
+    },
+    {
+      "id": "cv03",
+      "question": "Is Luca looking for an internship?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "contact_info",
+          "slug": "contact"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
+        }
+      ],
+      "required_answer_fragments": [],
+      "forbidden_answer_fragments": [],
+      "notes": "Answered by the availability."
+    },
+    {
+      "id": "cv04",
+      "question": "Was the LLM better than Luca's own model?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "projects",
+          "slug": "project-liquidity-forecast-llm"
+        }
+      ],
+      "required_answer_fragments": [],
+      "forbidden_answer_fragments": [],
+      "notes": "No. The row says it with a negation, so the opposite is only one word away."
+    },
+    {
+      "id": "cv05",
+      "question": "Did Luca build the road accident dashboard alone?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "projects",
+          "slug": "project-swiss-roads-dashboard"
+        },
+        {
+          "table": "overview",
+          "slug": "projects-overview"
+        }
+      ],
+      "required_answer_fragments": [],
+      "forbidden_answer_fragments": [],
+      "notes": "Yes. The other three projects of migration 13 are team projects."
+    },
+    {
+      "id": "cv06",
+      "question": "Does Luca run his own company?",
+      "reviewed": true,
+      "expected_outcome": "answered",
+      "expected_sources": [
+        {
+          "table": "work_experiences",
+          "slug": "work-fundyour-club-2024"
+        },
+        {
+          "table": "projects",
+          "slug": "project-fundyour-club"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
+        }
+      ],
+      "required_answer_fragments": [
+        "Fundyour.club"
+      ],
+      "forbidden_answer_fragments": [],
+      "notes": "Needs migration 14. Before it only the project says that he co-founded it."
+    },
+    {
       "id": "trap01",
       "question": "Has Luca worked with Kubernetes?",
       "reviewed": true,
@@ -744,6 +884,16 @@
       "required_answer_fragments": [],
       "forbidden_answer_fragments": [],
       "notes": "Label derived from the public portfolio APIs on 2026-12-31. Private and not in the data."
+    },
+    {
+      "id": "trap08",
+      "question": "Did Luca work for the newspaper 20 Minuten?",
+      "reviewed": true,
+      "expected_outcome": "no_information",
+      "expected_sources": [],
+      "required_answer_fragments": [],
+      "forbidden_answer_fragments": [],
+      "notes": "He analysed its articles in a project, which is no employment."
     }
   ]
 }

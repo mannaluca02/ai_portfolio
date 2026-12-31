@@ -35,3 +35,11 @@ def test_missing_or_wrong_type_translation_falls_back():
     ]
     rows = [{'id': 1, 'description': 'Deutsch', 'responsibilities': ['Original']}]
     assert overlay_translations(db, 'work_experiences', rows, 'en') == rows
+
+
+def test_an_institution_has_an_english_name():
+    db = Mock()
+    db.execute.return_value.mappings.return_value.all.return_value = [
+        {'source_id': 1, 'field': 'institution', 'value': 'FHNW University of Applied Sciences'}]
+    rows = [{'id': 1, 'institution': 'Fachhochschule Nordwestschweiz (FHNW)'}]
+    assert overlay_translations(db, 'education', rows, 'en')[0]['institution'] == 'FHNW University of Applied Sciences'

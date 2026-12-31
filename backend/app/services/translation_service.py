@@ -13,7 +13,7 @@ TRANSLATABLE_FIELDS = {
     'projects': {'name', 'description', 'your_role', 'client_company'},
     'skills': {'description'},
     'certificates': {'name', 'description'},
-    'education': {'degree', 'field_of_study', 'location', 'description', 'achievements'},
+    'education': {'institution', 'degree', 'field_of_study', 'location', 'description', 'achievements'},
     'contact_info': {'title', 'city', 'country', 'availability', 'bio'},
     'hobbies': {'name', 'description'},
     'languages': {'name', 'level', 'description'},

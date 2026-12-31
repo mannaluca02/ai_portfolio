@@ -27,6 +27,7 @@ skill_category_enum = ENUM(
     'Testing',
     'Tools',
     'Soft Skills',
+    'Machine Learning',
     name='skill_category',
     create_type=False  # Type already exists in DB
 )
