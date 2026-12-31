@@ -156,7 +156,6 @@ def chatbot(sources):
     service.generator.generate_response.return_value = {
         "answer": "Luca arbeitet bei Google [1].", "sources": [],
         "confidence": 0.9, "model": "test", "tokens_used": 20,
-        "finish_reason": "stop",
     }
     service.verifier.verify_response.return_value = VerificationResult(False, 0.1, [])
     return service
@@ -188,11 +187,9 @@ def test_excerpts_stay_readable_and_never_expose_field_labels(chatbot, sources):
     assert not any(label in answer for label in ("description:", "technologies:", "name:"))
 
 
-@pytest.mark.parametrize("failure", ["truncated", "empty", "exception", "verifier_exception"])
+@pytest.mark.parametrize("failure", ["empty", "exception", "verifier_exception"])
 def test_incomplete_or_failed_generation_falls_back(chatbot, failure):
-    if failure == "truncated":
-        chatbot.generator.generate_response.return_value["finish_reason"] = "length"
-    elif failure == "empty":
+    if failure == "empty":
         chatbot.generator.generate_response.return_value["answer"] = ""
     elif failure == "exception":
         chatbot.generator.generate_response.side_effect = TimeoutError()
@@ -205,7 +202,7 @@ def test_incomplete_or_failed_generation_falls_back(chatbot, failure):
 
 @pytest.mark.parametrize("failure,reason", [
     ("outage", "llm_unavailable"), ("no_schema", "invalid_answer"), ("bug", "generator_error"),
-    ("truncated", "invalid_answer"), ("verifier_exception", "verifier_error"), ("unsupported", "rejected"),
+    ("empty", "invalid_answer"), ("verifier_exception", "verifier_error"), ("unsupported", "rejected"),
 ])
 def test_every_fallback_names_its_reason(chatbot, caplog, failure, reason):
     """Without it a dead model, a strict verifier and a bug look the same: the
@@ -214,8 +211,8 @@ def test_every_fallback_names_its_reason(chatbot, caplog, failure, reason):
         chatbot.generator.generate_response.side_effect = GenerationError(reason)
     elif failure == "bug":
         chatbot.generator.generate_response.side_effect = KeyError("answer")
-    elif failure == "truncated":
-        chatbot.generator.generate_response.return_value["finish_reason"] = "length"
+    elif failure == "empty":
+        chatbot.generator.generate_response.return_value["answer"] = ""
     elif failure == "verifier_exception":
         chatbot.verifier.verify_response.side_effect = RuntimeError()
     with caplog.at_level(logging.INFO):

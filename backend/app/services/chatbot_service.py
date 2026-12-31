@@ -87,7 +87,7 @@ class ChatbotService:
     def _natural_response(self, message, results, timings, language="de"):
         started = perf_counter()
         try:
-            generated = self.generator.generate_response(message, results, **({"language": language} if language != "de" else {}))
+            generated = self.generator.generate_response(message, results, language=language)
         except GenerationError as error:
             # Expected, and already logged by the generator.
             return self._source_fallback(results, ChatMode.NATURAL, language, error.reason)
@@ -100,7 +100,7 @@ class ChatbotService:
         if generated.get("found") is False:
             return self._no_information(ChatMode.NATURAL, language)
         answer = generated.get("answer", "").strip()
-        if not answer or generated.get("finish_reason") != "stop":
+        if not answer:
             return self._source_fallback(results, ChatMode.NATURAL, language, "invalid_answer")
 
         started = perf_counter()

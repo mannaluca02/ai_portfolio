@@ -73,7 +73,8 @@ class GeneratorService:
         self.client = OpenAI(api_key=settings.OPENAI_API_KEY,
                              timeout=settings.OPENAI_TIMEOUT_SECONDS / MAX_ATTEMPTS, max_retries=0)
         self.model = settings.OPENAI_MODEL
-        self._available = False
+        # What a request reads while the first check still runs: no failure is known.
+        self._available = True
         self._checked_at: float | None = None
 
     def generate_response(self, query: str, search_results: list[SearchResult],
@@ -188,7 +189,6 @@ class GeneratorService:
         return {
             "found": found,
             "answer": answer,
-            "finish_reason": "stop",
             # Extract sources with metadata (only from context sources used)
             "sources": self._extract_sources(context_sources),
             "mode": "natural",

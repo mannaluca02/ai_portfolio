@@ -85,7 +85,6 @@ def test_request_uses_only_parameters_the_model_accepts(client, generator):
     assert evidence.evidence_text() in request['input'] and 'Python?' in request['input']
     # Rejected or answered with a server error by gpt-6-luna.
     assert not {'max_tokens', 'frequency_penalty', 'presence_penalty'} & set(request)
-    assert result['finish_reason'] == 'stop'
     assert result['sources'][0]['index'] == 1
     assert result['tokens_used'] == 32
 
@@ -284,8 +283,8 @@ def test_parallel_model_checks_cost_one_request(client, generator, monkeypatch):
     assert generator.model_available() is True
     clock.return_value += generator_service.CHECK_SECONDS + 1
     assert generator.model_available() is True
-    # Nothing is claimed before the first answer, afterwards the last result holds.
-    assert meanwhile == [False, True]
+    # An outage is only reported once a check has failed, not while the first one runs.
+    assert meanwhile == [True, True]
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
