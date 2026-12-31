@@ -210,17 +210,18 @@ python scripts/test_verifier_service.py
 ### 2. Retriever Service
 - Performs semantic search using pgvector
 - Cosine similarity matching
-- Searches across 8 portfolio tables
+- Searches across 9 portfolio tables
+- English questions get the translated rows
 
 ### 3. Generator Service
 - Asks the OpenAI model for statements with their source numbers
-- Writes the citations [1], [2], [3] from them
 - German or English responses
 
 ### 4. Verifier Service
-- Anti-hallucination verification
-- Sentence-by-sentence similarity check
-- 60% confidence threshold
+- Compares every statement with the single passages of the rows it cites
+- Word and number rules for figures, names, levels and states (`claim_rules.py`)
+- Similarity thresholds: `VERIFICATION_THRESHOLD` (German) and `VERIFICATION_THRESHOLD_EN`
+- Unsupported statements are left out of the answer
 
 ## Database Models
 

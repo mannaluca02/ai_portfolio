@@ -38,9 +38,10 @@ def test_verifier_service():
         generated = generator.generate_response(query, search_results)
 
         logger.info(f"\nGenerated Response:")
-        logger.info(f"{generated['answer']}\n")
+        for statement in generated["statements"]:
+            logger.info(f"{statement.text} {statement.sources}")
 
-        verification = verifier.verify_response(generated['answer'], search_results)
+        verification = verifier.verify_statements(generated["statements"], search_results)
 
         logger.info(f"{'='*80}")
         logger.info(f"VERIFICATION RESULT:")
@@ -53,14 +54,14 @@ def test_verifier_service():
             status = "✅" if detail["is_verified"] else "❌"
             logger.info(f"{status} Sentence {i}: {detail['sentence'][:60]}...")
             logger.info(f"   Similarity: {detail['similarity']:.2%}")
-            logger.info(f"   Best match: {detail['best_match']['title']}")
+            logger.info(f"   Sources: {detail['sources']} {detail['reason']}")
             logger.info("")
 
         # Test 3: Verify a hallucinated response (should fail)
         logger.info("\nTest 3: Verifying a HALLUCINATED response (should fail)...")
 
         # Create fake hallucinated response
-        hallucinated_response = "Luca ist ein Experte in Quantenphysik und hat 20 Jahre Erfahrung mit Zeitreisen. Er hat auch ein Patent für ein Anti-Schwerkraft-Gerät."
+        hallucinated_response = "Luca ist ein Experte in Quantenphysik und hat 20 Jahre Erfahrung mit Zeitreisen [1]. Er hat auch ein Patent für ein Anti-Schwerkraft-Gerät [1]."
 
         verification_bad = verifier.verify_response(hallucinated_response, search_results)
 
@@ -83,8 +84,8 @@ def test_verifier_service():
         # Test 4: Test with custom threshold
         logger.info("\nTest 4: Testing with custom threshold (0.8)...")
 
-        verification_strict = verifier.verify_with_threshold(
-            generated['answer'],
+        verification_strict = verifier.verify_statements(
+            generated["statements"],
             search_results,
             threshold=0.8
         )
