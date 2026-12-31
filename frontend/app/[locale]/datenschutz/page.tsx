@@ -30,7 +30,7 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
             Zurück zur Startseite
           </Link>
           <h1 className="text-4xl md:text-5xl font-bold text-text-light dark:text-text-dark mb-4">
-            Datenschutzerklärung
+            Datenschutz&shy;erklärung
           </h1>
           <p className="text-text-secondary-light dark:text-text-secondary-dark">
             Letzte Aktualisierung: {new Date().toLocaleDateString('de-CH')}

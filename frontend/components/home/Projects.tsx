@@ -327,7 +327,7 @@ export default function Projects() {
 
         {/* Section Title */}
         <FadeInSection delay={100}>
-          <h2 className="text-5xl md:text-6xl font-semibold tracking-tight text-text-light dark:text-text-dark">
+          <h2 className="text-5xl max-[389px]:text-4xl md:text-6xl font-semibold tracking-tight text-text-light dark:text-text-dark">
             {t('title')}
           </h2>
         </FadeInSection>
@@ -340,7 +340,7 @@ export default function Projects() {
                 setActiveTab('featured')
                 setExpandedId(null)
               }}
-              className={`px-6 py-3 text-sm font-medium uppercase tracking-wider transition-all duration-300 relative ${
+              className={`px-6 max-[389px]:px-3 py-3 text-sm font-medium uppercase tracking-wider transition-all duration-300 relative ${
                 activeTab === 'featured'
                   ? 'text-tekhelet'
                   : 'text-text-secondary-light dark:text-text-secondary-dark hover:text-text-light dark:hover:text-text-dark'
@@ -359,7 +359,7 @@ export default function Projects() {
                 setActiveTab('all')
                 setExpandedId(null)
               }}
-              className={`px-6 py-3 text-sm font-medium uppercase tracking-wider transition-all duration-300 relative ${
+              className={`px-6 max-[389px]:px-3 py-3 text-sm font-medium uppercase tracking-wider transition-all duration-300 relative ${
                 activeTab === 'all'
                   ? 'text-tekhelet'
                   : 'text-text-secondary-light dark:text-text-secondary-dark hover:text-text-light dark:hover:text-text-dark'
