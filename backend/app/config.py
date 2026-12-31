@@ -13,15 +13,18 @@ class Settings(BaseSettings):
 
     # OpenAI
     OPENAI_API_KEY: str
-    # Chosen by measurement over the twelve production-log questions, three
-    # passes each: gpt-4o-mini cites every sentence in 75 percent of answers
-    # against gpt-3.5-turbo's 58 percent, at a 1129 ms median instead of 2079 ms.
-    # gpt-4.1-mini cites slightly better (86 percent) but is 43 percent slower
-    # with the same verified rate; gpt-5-mini needs 14.7 s. The gpt-5 family also
-    # rejects max_tokens, so switching there needs a client change, not only this.
-    OPENAI_MODEL: str = "gpt-4o-mini"
-    OPENAI_MAX_TOKENS: int = Field(default=300, ge=100, le=1000)
-    OPENAI_TIMEOUT_SECONDS: float = Field(default=15, gt=0, le=25)
+    # OpenAI stops serving gpt-4o-mini, used until now, on 14 January 2027 and
+    # names gpt-6-luna as its replacement. Changing only this line is not enough:
+    # the gpt-6 family rejects max_tokens, see generator_service._request.
+    OPENAI_MODEL: str = "gpt-6-luna"
+    # The default of gpt-6-luna is "medium", whose thinking counts against the
+    # output limit and rules out a temperature. Empty leaves the parameter out,
+    # for models that do not reason.
+    OPENAI_REASONING_EFFORT: str | None = "none"
+    # Answers arrive as JSON, which needs more room than the visible text.
+    OPENAI_MAX_TOKENS: int = Field(default=500, ge=100, le=1000)
+    # For both attempts together; the frontend proxy gives up after 30 s.
+    OPENAI_TIMEOUT_SECONDS: float = Field(default=20, gt=0, le=25)
     CHAT_MAX_CONCURRENT: int = Field(default=2, ge=1, le=8)
 
     # Embedding Model

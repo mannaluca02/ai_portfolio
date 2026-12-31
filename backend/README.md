@@ -6,7 +6,7 @@ FastAPI backend for a portfolio website with an integrated RAG (Retrieval-Augmen
 
 - **Semantic Search**: pgvector-based similarity search across portfolio data
 - **Embedding Generation**: bge-m3 multilingual embeddings (1024 dimensions)
-- **Natural Language Generation**: OpenAI GPT-3.5 powered responses
+- **Natural Language Generation**: An OpenAI model writes the answer, with a source for every statement
 - **Hallucination Detection**: Verifier service to ensure response accuracy
 - **Dual Mode Operation**:
   - Listen Mode (fast, no LLM)
@@ -18,7 +18,7 @@ FastAPI backend for a portfolio website with an integrated RAG (Retrieval-Augmen
 - **Database**: PostgreSQL with pgvector extension (via Supabase)
 - **ML Models**:
   - bge-m3 (BAAI) for embeddings
-  - OpenAI GPT-3.5 Turbo for generation
+  - OpenAI for generation (`OPENAI_MODEL` in `app/config.py`)
 - **ORM**: SQLAlchemy 2.0
 - **Python**: 3.13+
 
@@ -213,9 +213,9 @@ python scripts/test_verifier_service.py
 - Searches across 8 portfolio tables
 
 ### 3. Generator Service
-- Generates natural language responses using GPT-3.5
-- Includes source citations [1], [2], [3]
-- German language responses
+- Asks the OpenAI model for statements with their source numbers
+- Writes the citations [1], [2], [3] from them
+- German or English responses
 
 ### 4. Verifier Service
 - Anti-hallucination verification

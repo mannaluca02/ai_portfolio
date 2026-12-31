@@ -14,10 +14,19 @@ ABBREVIATIONS = frozenset({
     "bzw.", "usw.", "etc.", "ca.", "ggf.", "inkl.", "exkl.", "evtl.", "bspw.",
     "max.", "min.", "nr.", "mio.", "mrd.", "tsd.", "vs.", "bzgl.", "jhd.",
     "dr.", "prof.", "dipl.", "str.", "abs.", "vgl.", "s.", "ff.", "sog.",
+    "b.sc.", "m.sc.", "ph.d.", "st.", "al.", "ehem.", "resp.", "zzgl.", "mind.",
+    "jan.", "feb.", "mrz.", "apr.", "jun.", "jul.", "aug.", "sep.", "sept.",
+    "okt.", "nov.", "dez.",
 })
 
 
-ENGLISH_ABBREVIATIONS = frozenset({'e.g.', 'i.e.', 'etc.', 'inc.', 'ltd.', 'corp.', 'dr.', 'mr.', 'mrs.', 'ms.', 'prof.', 'vs.', 'no.'})
+ENGLISH_ABBREVIATIONS = frozenset({
+    'e.g.', 'i.e.', 'etc.', 'inc.', 'ltd.', 'corp.', 'dr.', 'mr.', 'mrs.', 'ms.', 'prof.', 'vs.', 'no.',
+    'b.sc.', 'm.sc.', 'ph.d.', 'st.', 'al.', 'approx.', 'incl.', 'u.s.', 'dept.',
+    'jan.', 'feb.', 'mar.', 'apr.', 'jun.', 'jul.', 'aug.', 'sep.', 'sept.', 'oct.', 'nov.', 'dec.',
+})
+# Abbreviations written with spaces: "z. B.", "u. a.", "d. h.", "i. d. R.".
+SPACED_ABBREVIATION = re.compile(r"(?<!\S)(?:[a-zäöü]|z\. ?[BT]|d\. ?R)\.$")
 
 
 def continues_sentence(part: str, language: str = 'de') -> bool:
@@ -32,6 +41,8 @@ def continues_sentence(part: str, language: str = 'de') -> bool:
     if not stripped.endswith("."):
         return False
     if language == "de" and re.search(r"(?<![\d.])\d{1,2}\.$", stripped):
+        return True
+    if SPACED_ABBREVIATION.search(stripped):
         return True
     return stripped.rsplit(maxsplit=1)[-1].casefold() in (ENGLISH_ABBREVIATIONS if language == "en" else ABBREVIATIONS)
 

@@ -8,7 +8,7 @@ from sqlalchemy import text
 from app.database import get_db
 from app.schemas.chat import HealthResponse
 from app.services.embedding_service import get_embedding_service
-from openai import OpenAI
+from app.services.generator_service import get_generator_service
 from app.config import settings
 import logging
 
@@ -24,14 +24,14 @@ router = APIRouter(prefix="/api", tags=["health"])
     summary="Health check endpoint",
     description="Check the health status of the API and its dependencies"
 )
-async def health_check(db: Session = Depends(get_db)) -> HealthResponse:
+def health_check(db: Session = Depends(get_db)) -> HealthResponse:
     """
     Check API health and service statuses
 
     **Checks:**
     - Database connection
     - Embedding service (bge-m3 model)
-    - OpenAI API availability
+    - OpenAI API: answers a short test question (result kept for 10 minutes)
 
     **Example Response:**
     ```json
@@ -46,6 +46,8 @@ async def health_check(db: Session = Depends(get_db)) -> HealthResponse:
     }
     ```
     """
+    # Not async on purpose: the database and OpenAI checks wait for the network,
+    # which would hold up every other request.
     services = {}
 
     # Check database
@@ -69,9 +71,7 @@ async def health_check(db: Session = Depends(get_db)) -> HealthResponse:
 
     # Check OpenAI
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-        # Simple test to check if API key is valid
-        services["openai"] = "available"
+        services["openai"] = "available" if get_generator_service().model_available() else "unavailable"
     except Exception as e:
         logger.error(f"OpenAI health check failed: {e}")
         services["openai"] = "unavailable"
@@ -115,7 +115,7 @@ async def root():
         "features": [
             "Semantic search with pgvector",
             "bge-m3 embeddings (1024 dimensions)",
-            "OpenAI GPT-3.5 generation",
+            f"Answer generation with OpenAI {settings.OPENAI_MODEL}",
             "Hallucination verification",
             "Dual mode (listen/natural)"
         ]

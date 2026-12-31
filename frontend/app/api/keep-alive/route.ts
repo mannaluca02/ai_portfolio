@@ -17,6 +17,9 @@ export const maxDuration = 60
  * Wichtig ist, dass der Ping die Datenbank erreicht und nicht nur das Backend:
  * /api/health fuehrt ein SELECT 1 aus, genau deshalb wird dieser Endpunkt
  * verwendet. Er ist ausserdem vom Rate-Limit ausgenommen.
+ *
+ * Derselbe Aufruf meldet auch, ob OpenAI das eingestellte Modell noch bedient.
+ * Besucher sehen sonst nur Ersatzantworten, und niemand merkt es.
  */
 export async function GET(request: Request) {
   // Vercel sendet CRON_SECRET als Bearer-Token, sofern die Variable gesetzt
@@ -34,12 +37,13 @@ export async function GET(request: Request) {
     })
     const body = await response.json().catch(() => null)
     const database = body?.services?.database ?? 'unknown'
+    const openai = body?.services?.openai ?? 'unknown'
 
-    // Das Backend antwortet auch dann mit 200, wenn die Datenbank weg ist.
-    // Genau dieser Fall ist hier der interessante, also wird er zum Fehler.
-    const ok = response.ok && database === 'connected'
+    // Das Backend antwortet auch dann mit 200, wenn die Datenbank oder das
+    // Modell weg ist. Genau das ist hier interessant, also wird es zum Fehler.
+    const ok = response.ok && database === 'connected' && openai === 'available'
     return NextResponse.json(
-      { ok, database, backendStatus: response.status, durationMs: Date.now() - started },
+      { ok, database, openai, backendStatus: response.status, durationMs: Date.now() - started },
       { status: ok ? 200 : 503 },
     )
   } catch (error) {
@@ -47,6 +51,7 @@ export async function GET(request: Request) {
       {
         ok: false,
         database: 'unreachable',
+        openai: 'unreachable',
         error: error instanceof Error ? error.name : 'unknown',
         durationMs: Date.now() - started,
       },

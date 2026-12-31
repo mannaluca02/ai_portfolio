@@ -104,7 +104,7 @@ class ChatResponse(BaseModel):
                     "threshold": 0.60
                 },
                 "metadata": {
-                    "model": "gpt-3.5-turbo",
+                    "model": "gpt-6-luna",
                     "tokens_used": 150,
                     "processing_time_ms": 1250
                 }

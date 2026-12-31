@@ -42,3 +42,34 @@ def test_an_unusable_limit_is_rejected_rather_than_silently_ignored():
 def test_citations_survive_the_split_used_for_verification():
     assert split_sentences("Luca nutzt Python [1]. Luca nutzt React [2].") == [
         "Luca nutzt Python [1].", "Luca nutzt React [2]."]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Luca hat einen B.Sc. in Informatik [1].",
+    "Luca wohnt in St. Gallen [1].",
+    "Luca war von Jan. 2020 bis Dez. 2021 dort [1].",
+    "Luca nutzt u. a. Docker [1].",
+    "Luca nutzt z. B. Docker [1].",
+    "Das Projekt baut das Paper von Ho et al. (2020) nach [1].",
+    "Luca nutzt Python resp. NumPy [1].",
+])
+def test_a_german_abbreviation_does_not_end_a_sentence(sentence):
+    assert split_sentences(sentence) == [sentence]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Luca has a B.Sc. in computer science [1].",
+    "Luca spent a year in the U.S. with a host family [1].",
+    "Luca was there from Jan. 2020 to Dec. 2021 [1].",
+    "The dataset has approx. 14,000 images [1].",
+    "The project rebuilds the paper by Ho et al. (2020) [1].",
+])
+def test_an_english_abbreviation_does_not_end_a_sentence(sentence):
+    assert split_sentences(sentence, "en") == [sentence]
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_a_product_name_with_a_dot_still_ends_its_sentence(language):
+    """"Next.js." looks like an abbreviation. Merging the two would check them as
+    one claim, and an unsupported second sentence could hide behind the first."""
+    assert len(split_sentences("Luca nutzt Next.js. Luca nutzt React.", language)) == 2

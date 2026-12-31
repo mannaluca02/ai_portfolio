@@ -203,7 +203,7 @@ ai_portfolio/
 - **ORM:** SQLAlchemy
 - **Database:** PostgreSQL mit pgvector Extension
 - **ML:** bge-m3 Embedding Model (lokaler Betrieb)
-- **LLM:** OpenAI GPT-3.5 Turbo API
+- **LLM:** OpenAI API (`OPENAI_MODEL` in `backend/app/config.py`)
 - **Rate Limiting:** slowapi
 - **Deployment:** Railway / Render
 
@@ -221,7 +221,7 @@ ai_portfolio/
 4. Embedding Generation (bge-m3)
 5. Similarity Search in PostgreSQL (pgvector)
 6. Context Building mit Metadaten
-7. LLM Response Generation (GPT-3.5 mit Quellenpflicht)
+7. LLM Response Generation (OpenAI, jede Aussage mit Quelle)
 8. Semantic Verification (Anti-Hallucination)
 9. Link Generation (deterministische URLs)
 10. Response mit klickbaren Quellen

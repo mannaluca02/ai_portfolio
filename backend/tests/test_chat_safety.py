@@ -1,3 +1,4 @@
+import logging
 import re
 from unittest.mock import Mock
 
@@ -8,6 +9,7 @@ from app.config import settings
 from app.schemas.chat import ChatMode
 from app.services import verifier_service
 from app.services.chatbot_service import ChatbotService
+from app.services.generator_service import GenerationError
 from app.services.retriever_service import SearchResult
 from app.services.verifier_service import VerificationResult, VerifierService
 
@@ -154,7 +156,6 @@ def chatbot(sources):
     service.generator.generate_response.return_value = {
         "answer": "Luca arbeitet bei Google [1].", "sources": [],
         "confidence": 0.9, "model": "test", "tokens_used": 20,
-        "finish_reason": "stop",
     }
     service.verifier.verify_response.return_value = VerificationResult(False, 0.1, [])
     return service
@@ -186,11 +187,9 @@ def test_excerpts_stay_readable_and_never_expose_field_labels(chatbot, sources):
     assert not any(label in answer for label in ("description:", "technologies:", "name:"))
 
 
-@pytest.mark.parametrize("failure", ["truncated", "empty", "exception", "verifier_exception"])
+@pytest.mark.parametrize("failure", ["empty", "exception", "verifier_exception"])
 def test_incomplete_or_failed_generation_falls_back(chatbot, failure):
-    if failure == "truncated":
-        chatbot.generator.generate_response.return_value["finish_reason"] = "length"
-    elif failure == "empty":
+    if failure == "empty":
         chatbot.generator.generate_response.return_value["answer"] = ""
     elif failure == "exception":
         chatbot.generator.generate_response.side_effect = TimeoutError()
@@ -199,6 +198,81 @@ def test_incomplete_or_failed_generation_falls_back(chatbot, failure):
     result = chatbot.process_message("Welche Projekte?")
     assert "Google" not in result.answer
     assert result.outcome == "source_fallback"
+
+
+@pytest.mark.parametrize("failure,reason", [
+    ("outage", "llm_unavailable"), ("no_schema", "invalid_answer"), ("bug", "generator_error"),
+    ("empty", "invalid_answer"), ("verifier_exception", "verifier_error"), ("unsupported", "rejected"),
+])
+def test_every_fallback_names_its_reason(chatbot, caplog, failure, reason):
+    """Without it a dead model, a strict verifier and a bug look the same: the
+    visitor reads excerpts and the log says source_fallback."""
+    if failure in ("outage", "no_schema"):
+        chatbot.generator.generate_response.side_effect = GenerationError(reason)
+    elif failure == "bug":
+        chatbot.generator.generate_response.side_effect = KeyError("answer")
+    elif failure == "empty":
+        chatbot.generator.generate_response.return_value["answer"] = ""
+    elif failure == "verifier_exception":
+        chatbot.verifier.verify_response.side_effect = RuntimeError()
+    with caplog.at_level(logging.INFO):
+        result = chatbot.process_message("Welche Projekte?")
+    assert result.outcome == "source_fallback"
+    assert result.metadata["fallback_reason"] == reason
+    assert f"outcome=source_fallback reason={reason}" in caplog.text
+
+
+def test_an_answer_carries_no_fallback_reason(chatbot):
+    chatbot.verifier.verify_response.return_value = VerificationResult(True, 0.8, [])
+    assert "fallback_reason" not in chatbot.process_message("Welche Projekte?").metadata
+
+
+@pytest.mark.parametrize("language,outage,unverified", [
+    ("de", "Der KI-Dienst antwortet gerade nicht", "keine geprüfte Antwort"),
+    ("en", "The AI service is not responding right now", "do not have a verified answer"),
+])
+def test_an_outage_is_not_presented_as_a_missing_answer(chatbot, language, outage, unverified):
+    chatbot.generator.generate_response.side_effect = GenerationError("llm_unavailable")
+    result = chatbot.process_message("Welche Projekte?", language=language)
+    assert outage in result.answer
+    assert unverified not in result.answer
+    assert "Python" in result.answer and result.sources
+
+
+@pytest.mark.parametrize("language,outage,claim", [
+    ("de", "Der KI-Dienst antwortet gerade nicht", "keine Information"),
+    ("en", "The AI service is not responding right now", "cannot find"),
+])
+def test_an_outage_without_excerpts_does_not_claim_missing_data(chatbot, sources, language, outage, claim):
+    """"Dazu finde ich keine Information" would be a statement about Luca that
+    nobody checked."""
+    for source in sources:
+        source.similarity = 0.2
+    chatbot.generator.generate_response.side_effect = GenerationError("llm_unavailable")
+    result = chatbot.process_message("Welche Projekte?", language=language)
+    assert outage in result.answer
+    assert claim not in result.answer
+    # The widget demands citations for every other outcome.
+    assert result.outcome == "no_information" and not result.sources
+    assert result.metadata["fallback_reason"] == "llm_unavailable"
+
+
+def test_a_rejected_answer_without_excerpts_stays_distinguishable(chatbot, sources):
+    """The evaluation must not count it as the model saying "not in the data"."""
+    for source in sources:
+        source.similarity = 0.2
+    result = chatbot.process_message("Welche Projekte?")
+    assert result.outcome == "no_information"
+    assert result.metadata["fallback_reason"] == "rejected"
+
+
+def test_a_question_the_documents_do_not_answer_is_reported_as_such(chatbot):
+    chatbot.generator.generate_response.return_value.update(found=False, answer="")
+    result = chatbot.process_message("Hat Luca Kubernetes eingesetzt?")
+    assert result.outcome == "no_information"
+    assert "keine Information" in result.answer
+    assert "fallback_reason" not in result.metadata
+    chatbot.verifier.verify_response.assert_not_called()
 
 
 def test_no_results_has_honest_outcome_and_timings(chatbot):

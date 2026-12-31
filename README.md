@@ -17,7 +17,7 @@ In der modernen Softwareentwicklung reicht es oft nicht mehr, "nur" Code zu zeig
 ### ✨ Hauptfunktionen
 
 - **💬 RAG-Chatbot**: Ein intelligenter Assistent, der Fragen beantwortet (z.B. _"Hat Luca Erfahrung mit React?"_).
-- **🔍 Verifizierte Antworten**: Der Bot nutzt `gpt-3.5-turbo` in Kombination mit einer Vektordatenbank, um Antworten auf Basis tatsächlicher Fakten zu generieren.
+- **🔍 Verifizierte Antworten**: Ein Sprachmodell von OpenAI formuliert die Antwort aus den gefundenen Portfolio-Einträgen. Bevor sie erscheint, wird jeder Satz gegen seine Quelle geprüft.
 - **📄 Deep-Linking**: Zitate im Chat führen direkt zur entsprechenden Stelle im Portfolio (z.B. zu einem spezifischen Zertifikat).
 - **🎨 Modernes UI**: Entwickelt mit **Next.js 14**, **Tailwind CSS** und **Framer Motion** für flüssige Animationen.
 - **🌗 Dark Mode**: Vollständige Unterstützung für Hell- und Dunkelmodus.
@@ -41,7 +41,7 @@ Dieses Projekt folgt einer modernen **Microservices-Architektur**, getrennt in F
 | Technologie | Zweck |
 |-------------|-------|
 | **FastAPI** | Hochperformantes Python Web-Framework |
-| **LangChain / OpenAI** | LLM-Orchestrierung und Embeddings |
+| **OpenAI API** | Formuliert die Antworten aus den gefundenen Einträgen |
 | **Supabase (PostgreSQL)** | Datenbank mit `pgvector` für Vektorsuche |
 | **Sentence-Transformers** | Lokale Generierung von Embeddings (`BAAI/bge-m3`) |
 
