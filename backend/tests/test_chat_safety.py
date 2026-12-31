@@ -160,11 +160,11 @@ def test_only_cited_evidence_is_compared(verifier, sources):
     assert not supported(verifier, sources, ("Luca nutzt Python.", 2))
 
 
-def compared_with(verifier, document, claim, table="projects", language="de"):
+def compared_with(verifier, document, claim, table="projects", language="de", question=""):
     """The passages of a row that a claim is compared with, and what of the claim."""
     source = SearchResult(1, table, "", "", "row", table, "row", 0.8, {})
     source.document = document
-    verifier.verify_statements([statement(claim, 1)], [source], language=language)
+    verifier.verify_statements([statement(claim, 1)], [source], language=language, question=question)
     if not verifier.embedding_service.embed_documents.called:
         return [], ""
     [query] = verifier.embedding_service.generate_embeddings.call_args.args[0]
@@ -234,7 +234,7 @@ SKILL = "name: Python\nskill_level: Expert\ncategory: Language\ndescription: Ein
     ("Das Projekt ist noch nicht abgeschlossen.", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", "projects",
      "läuft noch"),
     ("Das Projekt gewann einen Preis.", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", "projects", None),
-    ("Nein, das Zertifikat ist abgelaufen.", "name: ITIL\nexpiration_date: 2026-03-03 (abgelaufen)", "certificates",
+    ("Das Zertifikat ist abgelaufen.", "name: ITIL\nexpiration_date: 2026-03-03 (abgelaufen)", "certificates",
      "expiration date: 2026-03-03 (abgelaufen)"),
     ("Das Projekt war eine Einzelarbeit.", "name: X\nteam_size: 1", "projects", "Einzelarbeit, allein umgesetzt"),
     ("Luca arbeitete als Einziger daran.", "name: X\nteam_size: 1", "projects", "Einzelarbeit, allein umgesetzt"),
@@ -247,6 +247,37 @@ def test_a_level_a_state_and_working_alone_support_only_claims_about_them(verifi
         assert expected in passages
     else:
         assert not {"skill level: Expert", "läuft noch"} & set(passages)
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("Ist das Zertifikat noch gültig?", True), ("Hat Luca ein gültiges Zertifikat?", True),
+    # The answer is true, but it answers something else.
+    ("Studiert Luca derzeit?", False),
+    # "Nein" would say that there is no certificate, and the row says that there is one.
+    ("Hat Luca ein Zertifikat?", False), ("", False),
+])
+def test_a_no_needs_a_question_about_the_state_or_evidence_of_its_own(verifier, question, expected):
+    document = "name: ITIL\nexpiration_date: 2026-03-03 (abgelaufen)"
+    passages, _ = compared_with(verifier, document, "Nein, das Zertifikat ist abgelaufen.", "certificates",
+                                question=question)
+    assert ("expiration date: 2026-03-03 (abgelaufen)" in passages) is expected
+
+
+@pytest.mark.parametrize("question,claim,expected", [
+    ("Arbeitet Luca noch bei Novartis?", "Nein, Luca arbeitet nicht mehr bei Novartis.", True),
+    ("Arbeitet Luca bei Novartis?", "Nein, Luca hat die Lehre bei Novartis abgeschlossen.", True),
+    # Each of these sentences is true. Behind "Nein" it answers a question that the row does not answer.
+    ("Hat Luca bei Novartis programmiert?", "Nein, Luca hat die Lehre bei Novartis abgeschlossen.", False),
+    ("Hat Luca bei Novartis programmiert?", "Nein, Luca arbeitet nicht mehr bei Novartis.", False),
+    ("Studiert Luca derzeit?", "Nein, Luca hat die Lehre bei Novartis abgeschlossen.", False),
+    ("Arbeitet Luca derzeit bei der Beispiel GmbH?", "Nein, die Lehre bei Novartis ist abgeschlossen.", False),
+    ("Arbeitet Luca derzeit bei der Beispiel GmbH?", "Nein, Luca arbeitet nicht mehr bei Novartis.", False),
+])
+def test_a_no_answers_only_a_question_about_its_row(verifier, question, claim, expected, monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    job = "company: Novartis\nposition: Supporter\nstart_date: 2020-08-10\nend_date: 2024-08-09 (beendet)"
+    passages, _ = compared_with(verifier, job, claim, "work_experiences", question=question)
+    assert ("arbeitet nicht mehr bei Novartis" in passages) is expected
 
 
 @pytest.mark.parametrize("claim,expected", [
@@ -272,6 +303,39 @@ def test_a_digit_in_the_name_of_a_row_is_no_figure(verifier, name, claim, expect
     monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
     passages, _ = compared_with(verifier, f"name: {name}\nyears_of_experience: 3.0", claim, "skills")
     assert passages == expected
+
+
+@pytest.mark.parametrize("claim,expected", [
+    # Title and figure are all it says. Without the title, "Das umfasst 267'761" is left.
+    ("Das Dashboard umfasst 267'761 Unfälle.", "Das Dashboard umfasst 267'761 Unfälle"),
+    ("Das Dashboard umfasst 267'761 tödliche Unfälle.", "Das umfasst 267'761 tödliche"),
+])
+def test_the_name_stays_if_the_passage_with_the_figure_repeats_it(verifier, claim, expected):
+    document = "name: Dashboard Unfälle\ndescription: Das Dashboard umfasst 267'761 Unfälle in der Schweiz."
+    passages, query = compared_with(verifier, document, claim)
+    assert passages == ["Das Dashboard umfasst 267'761 Unfälle in der Schweiz"] and query == expected
+
+
+def test_a_letter_as_a_name_is_repeated_by_no_other_word(verifier, monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    document = "name: R\nyears_of_experience: 3.0"
+    passages, query = compared_with(verifier, document, "Luca nutzt R seit 3 Jahren.", "skills")
+    assert passages == ["years of experience: 3.0"] and query == "nutzt seit 3 Jahren"
+
+
+def test_a_digit_in_a_part_of_the_name_is_no_figure(verifier, monkeypatch):
+    """"20 Minuten" is a newspaper there. Only passages with a 20 would be left otherwise."""
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    document = ("name: Graphanalyse einer Redaktion: 20 Minuten 2020–2024\n"
+                "description: Wer arbeitet als Nächstes zusammen?")
+    for name in ("bei 20 Minuten", "bei „20 Minuten“", "in der Redaktion von 20 Minuten", "bei der Zeitung 20 Minuten"):
+        passages, query = compared_with(verifier, document, f"Luca untersuchte, wer {name} zusammenarbeitet.")
+        assert passages == ["Wer arbeitet als Nächstes zusammen?"] and "20" not in query
+    # Here it is a time, and the row gives none.
+    for time in ("dauerte 20 Minuten", "entstand in 20 Minuten", "entstand innerhalb von 20 Minuten",
+                 "hatte eine Dauer von 20 Minuten"):
+        verifier.embedding_service.embed_documents.reset_mock()
+        assert compared_with(verifier, document, f"Die Graphanalyse {time}.") == ([], "")
 
 
 def test_the_nicht_of_noch_nicht_abgeschlossen_denies_nothing_else(verifier):

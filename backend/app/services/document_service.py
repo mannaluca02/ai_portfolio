@@ -38,10 +38,22 @@ OPEN_ENDED_TABLES = frozenset({"work_experiences", "education", "projects"})
 WORDING = {
     "de": {"ongoing": "läuft noch", "ended": "beendet", "expired": "abgelaufen", "age": "{} Jahre alt",
            "alone": "Einzelarbeit, allein umgesetzt", "team": "Projekt im Team, {} Personen", "and": " und ",
-           "year": ("Jahr", "Jahre"), "month": ("Monat", "Monate")},
+           "year": ("Jahr", "Jahre"), "month": ("Monat", "Monate"),
+           "work_experiences": {
+               "over": ("arbeitet nicht mehr bei {place}", "arbeitet seit {end} nicht mehr bei {place}"),
+               "ongoing": ("arbeitet noch bei {place}",)},
+           "education": {
+               "over": ("Ausbildung bei {place} abgeschlossen", "Ausbildung bei {place} am {end} abgeschlossen"),
+               "ongoing": ("Ausbildung bei {place} noch nicht abgeschlossen",)}},
     "en": {"ongoing": "ongoing", "ended": "ended", "expired": "expired", "age": "{} years old",
            "alone": "solo work, built alone", "team": "team project, {} people", "and": " and ",
-           "year": ("year", "years"), "month": ("month", "months")},
+           "year": ("year", "years"), "month": ("month", "months"),
+           "work_experiences": {
+               "over": ("no longer works at {place}", "has not worked at {place} since {end}"),
+               "ongoing": ("still works at {place}",)},
+           "education": {
+               "over": ("education at {place} completed", "education at {place} completed on {end}"),
+               "ongoing": ("education at {place} not finished yet",)}},
 }
 
 # How document_passages reads the fields. Every other field is one statement.
@@ -240,15 +252,19 @@ def document_passages(table: str, document: str, language: str = "de") -> list[P
     organisation = fields.get("company") or fields.get("institution")
     if organisation:
         # "Supporter" alone answers neither where nor for how long.
+        words = WORDING[language]
         headline = ", ".join(part for part in (fields.get(title_field), organisation, fields.get("location")) if part)
+        end = fields.get("end_date", "")
+        end = end.partition(" ")[0] if state == "over" else end
         passages.append(Passage("statement", headline))
         if state:
-            passages.append(Passage("state", f"{headline}, {WORDING[language]['ended' if state == 'over' else 'ongoing']}"))
+            passages.append(Passage("state", f"{headline}, {words['ended' if state == 'over' else 'ongoing']}"))
+            # Behind a title and an address, "beendet" is too far from "arbeitet nicht mehr dort".
+            passages += [Passage("state", sentence.format(place=organisation, end=end))
+                         for sentence in words[table][state]]
         if fields.get("duration"):
             passages.append(Passage("figure", f"{headline}, {fields['duration']}"))
         if state and fields.get("start_date"):
-            end = fields.get("end_date", "")
-            end = end.partition(" ")[0] if state == "over" else end
             passages.append(Passage("figure", f"{headline}, {fields['start_date']} – {end}"))
     bare = [Passage(kind, text.strip(" .")) for kind, text in passages]
     return [passage for passage in dict.fromkeys(bare) if len(passage.text) > 1]

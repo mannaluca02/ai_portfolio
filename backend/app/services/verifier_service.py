@@ -20,17 +20,21 @@ from app.services.claim_rules import (
     ADDRESS,
     CONNECTING_WORDS,
     LEVEL,
+    OPENING_NO,
     STEM_LENGTH,
     WORD,
     WORKED_ALONE,
     Corpus,
     agrees,
+    asks_about,
     contradiction,
     figures,
     in_words_of,
+    names_used,
     own_words,
     shares_a_figure,
     talks_about_state,
+    without_no,
 )
 from app.services.document_service import (
     NAMED_TABLES,
@@ -82,8 +86,8 @@ class VerifierService:
 
         Every sentence of a statement needs a cited row that supports it alone.
         `sources` of a detail lists the rows that do, by their number, and
-        `sentence` is what the visitor may read. The question supports nothing, it
-        only decides whether the short form of a list is enough.
+        `sentence` is what the visitor may read. The question supports nothing. It only
+        decides whether the short form of a list is enough, and what a "Nein" denies.
         """
         threshold = self.verification_threshold if threshold is None else threshold
         evidence = [source.evidence_parts() for source in sources]
@@ -94,7 +98,7 @@ class VerifierService:
         corpus = Corpus(cached_subject_names(), cached_corpus_entities(), cached_corpus_vocabulary())
         lists = [[row for row in statement.sources if sources[row - 1].listing] for statement in statements]
         checks = [[] if listed else
-                  [[self._prepare(sentence.strip(" .!?"), row, table, text, corpus, language)
+                  [[self._prepare(sentence.strip(" .!?"), row, table, text, corpus, language, question)
                     for row in statement.sources for table, text in evidence[row - 1]]
                    for sentence in split_sentences(statement.text, language)]
                   for statement, listed in zip(statements, lists)]
@@ -113,26 +117,35 @@ class VerifierService:
                                   min(detail["similarity"] for detail in details), details)
 
     @staticmethod
-    def _prepare(claim: str, row: int, table: str, document: str, corpus: Corpus, language: str) -> _Check:
+    def _prepare(claim: str, row: int, table: str, document: str, corpus: Corpus, language: str,
+                 question: str) -> _Check:
+        if question and OPENING_NO.match(claim) and not asks_about(question, f"{claim}\n{document}", corpus):
+            return _Check(row, "other question")
+        claim = without_no(claim, question)
         reason = contradiction(claim, table, document, corpus, language)
         if reason:
             return _Check(row, reason)
         title = document_fields(document).get(TITLE_FIELDS.get(table, "name"), "")
         # The 5 of "HTML5" is no figure and the 2026 of "BaselHack 2026" no date.
-        beyond_title = _without(claim, {title}) if title else claim
+        names = names_used(claim, title) if title else set()
+        beyond_title = _without(claim, names)
         aspects = _aspects(beyond_title)
         shared = set(corpus.names)
         # A project or a skill is called by its name in most claims about it. That
         # name is no evidence, and it would make a false claim look close.
-        if table in NAMED_TABLES:
-            title_words = [word.casefold() for word in WORD.findall(title)]
-            if aspects or _says_more_than(title_words, claim, corpus):
-                shared |= {word + ending for word in title_words if len(word) > 2 for ending in ("", "s")}
-            else:
-                aspects = aspects | {"name"}
+        title_words = [word.casefold() for word in WORD.findall(title)] if table in NAMED_TABLES else []
+        only_the_name = bool(title_words) and not _says_more_than(title_words, claim, corpus)
+        if only_the_name and not aspects:
+            aspects = frozenset({"name"})
+            title_words = []
         passages = _evidence_for(claim, table, document, aspects, language)
         if "figure" in aspects:
             passages = [text for text in passages if shares_a_figure(beyond_title, text)]
+            # Of "Das Dashboard zeigt 267'761 Unfälle" only the figure would be left.
+            if only_the_name and not {*own_words(title)}.isdisjoint(own_words(" ".join(passages))):
+                title_words = []
+        if title_words:
+            shared |= {word + ending for word in title_words if len(word) > 2 for ending in ("", "s")} | names
         return _Check(row, "" if passages else "no passage", _without(claim, shared), passages)
 
     def _compare(self, checks: list[_Check]) -> None:
@@ -181,7 +194,8 @@ def _evidence_for(claim: str, table: str, document: str, aspects: frozenset[str]
                 technologies.append(text)
         elif kind == "statement" or kind in aspects or kind == "address" and text.casefold() in claim.casefold():
             # "läuft noch" and "nicht abgeschlossen" are the same state, the rule has compared them.
-            if kind == "state" or agrees(claim, text):
+            # A "Nein" that is left denies something else, see without_no.
+            if not OPENING_NO.match(claim) if kind == "state" else agrees(claim, text):
                 texts.append(text)
     if technologies and agrees(claim, ""):
         texts.append(", ".join(technologies))

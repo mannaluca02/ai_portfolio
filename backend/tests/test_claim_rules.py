@@ -5,7 +5,15 @@ that rejects both would pass the first half of these tests just as well.
 """
 import pytest
 
-from app.services.claim_rules import Corpus, agrees, contradiction, figures
+from app.services.claim_rules import (
+    Corpus,
+    agrees,
+    asks_about,
+    contradiction,
+    figures,
+    talks_about_state,
+    without_no,
+)
 
 STUDIES = """institution: Fachhochschule Nordwestschweiz (FHNW)
 degree: BSc Data Science & Artificial Intelligence
@@ -47,6 +55,8 @@ position: Entwickler
 start_date: 2026-05-01
 end_date: läuft noch
 description: Migration der Datenbank abgeschlossen, danach Betrieb der Plattform."""
+INDEXING = """company: Beispiel GmbH
+responsibilities: Indexierung von 50 Mio. Dokumenten; Migration von 100 Arbeitsplätzen"""
 CONTACT = """full_name: Ada Muster
 email: ada@example.com
 age: 23 Jahre alt"""
@@ -66,9 +76,21 @@ def reason(claim, table, document, language="de"):
     ("dreißig Tage", "dreissig Tage"), ("ein Projekt zu dritt", "3 Personen"), ("eine Dreiergruppe", "team size: 3"),
     ("a one-person project", "team size: 1"), ("the sole developer", "team size: 1"), ("als Einziger", "team size: 1"),
     ("seit 09/2024", "2024-09-09"), ("seit 9.2024", "September 2024"),
+    ("50 Mio. Dokumente", "50 Millionen Dokumente"), ("1.06 Mio. Zeilen", "1'060'000 Zeilen"),
+    ("2 million rows", "2,000,000 rows"), ("1.000 Mio. Zeilen", "1'000'000'000 Zeilen"),
+    ("1'060 Mio. Zeilen", "1'060'000'000 Zeilen"), ("fünfzig Millionen Zeilen", "50 Mio. Zeilen"),
+    ("eine Million Zeilen", "1'000'000 Zeilen"), ("half a million rows", "500,000 rows"),
 ])
 def test_the_same_figure_written_differently(one, other):
     assert set().union(*figures(one)) & set().union(*figures(other))
+
+
+@pytest.mark.parametrize("one,other", [
+    ("1.000 Mio. Zeilen", "1 Mio. Zeilen"), ("12.000 Millionen Zeilen", "12 Millionen Zeilen"),
+    ("eine Million Zeilen", "50 Zeilen"), ("eine halbe Million Zeilen", "1 Mio. Zeilen"),
+])
+def test_figures_that_only_look_alike(one, other):
+    assert not set().union(*figures(one)) & set().union(*figures(other))
 
 
 def test_a_digit_inside_a_name_is_no_number():
@@ -98,6 +120,8 @@ def test_a_digit_inside_a_name_is_no_number():
     # 6.0 is the grade of one subject.
     ("Ada schloss mit der Gesamtnote 6.0 ab", "education", "grade: 5.0\nachievements: Abschlussnote in Mathematik 6.0"),
     ("The overall grade was 6.0", "education", "grade: 5.0\nachievements: Final grade in mathematics 6.0"),
+    ("Ada indexierte 50 Dokumente", "work_experiences", INDEXING),
+    ("Ada indexierte 5 Millionen Dokumente", "work_experiences", INDEXING),
 ])
 def test_a_figure_the_row_does_not_give(claim, table, document):
     assert reason(claim, table, document) == "figure"
@@ -121,6 +145,8 @@ def test_a_figure_the_row_does_not_give(claim, table, document):
     # The field counts years as well, not only the sentence about two of them.
     ("Ada hat 6 Jahre Erfahrung mit SQL", "skills",
      "name: SQL\nyears_of_experience: 6.0\ndescription: Davon 2 Jahre im Beruf."),
+    ("Ada indexierte 50 Millionen Dokumente", "work_experiences", INDEXING),
+    ("Ada indexierte 50 Mio. Dokumente", "work_experiences", INDEXING),
 ])
 def test_a_figure_the_row_gives(claim, table, document):
     assert reason(claim, table, document) == ""
@@ -153,6 +179,10 @@ def test_a_name_the_row_does_not_contain(claim, table, document):
     ("Adas Anteil an Paxi war eine neue Variante des Modells", "projects", PROJECT),
     # The row's own technology, in the genitive or the plural.
     ("Ada kennt die Vorteile Angulars", "projects", PROJECT),
+    ("Das Dashboard zeigt Unfälle im Schweizer Strassenverkehr", "projects",
+     "name: Dashboard: Verkehrsunfälle in der Schweiz"),
+    ("Das Modell sagt Energiepreise in der Schweiz voraus", "projects",
+     "name: Modell für Schweizer Ausgleichsenergiepreise"),
 ])
 def test_german_nouns_are_not_mistaken_for_names(claim, table, document):
     assert reason(claim, table, document) == ""
@@ -182,6 +212,51 @@ def test_a_level_or_a_field_the_row_does_not_state(claim):
 @pytest.mark.parametrize("claim", ["Ada ist Expert in Python", "Ada nutzt Python im Backend"])
 def test_a_level_or_a_field_the_row_states(claim):
     assert reason(claim, "skills", SKILL) == ""
+
+
+@pytest.mark.parametrize("claim,level,expected", [
+    ("Ada's XGBoost skills are at an advanced level", "Intermediate", "level"),
+    ("Ada has advanced XGBoost skills", "Expert", ""),
+    ("Ada knows XGBoost at an intermediate level", "Intermediate", ""),
+    # How a German answer translates Intermediate.
+    ("Ada kennt XGBoost auf fortgeschrittenem Niveau", "Intermediate", ""),
+    ("Ada is advanced in XGBoost", "Intermediate", "level"),
+    ("Ada has advanced knowledge of XGBoost", "Intermediate", "level"),
+])
+def test_advanced_is_more_than_intermediate(claim, level, expected):
+    assert reason(claim, "skills", f"name: XGBoost\nskill_level: {level}") == expected
+
+
+@pytest.mark.parametrize("claim,document,language", [
+    ("The project uses advanced methods", "uses methods", "en"),
+    ("The model predicts which products are sold", "predicts which product a customer buys next", "en"),
+    ("Die Prognose zeigt, was verkauft wird", "Prognose der Nachfrage", "de"),
+])
+def test_words_that_tell_neither_a_level_nor_a_sale(claim, document, language):
+    assert reason(claim, "projects", f"name: X\ndescription: {document}", language) == ""
+
+
+@pytest.mark.parametrize("claim,expected", [
+    ("Ada arbeitet Vollzeit bei der Beispiel GmbH", "level"), ("Ada works full-time at Beispiel GmbH", "level"),
+    ("Ada arbeitet Teilzeit bei der Beispiel GmbH", ""), ("Ada works part-time at Beispiel GmbH", ""),
+    ("Adas Teilzeitpensum bei der Beispiel GmbH", ""),
+    ("Ada is a junior developer at Beispiel GmbH", "level"),
+    ("Ada ist Senior-Entwicklerin bei der Beispiel GmbH", "level"),
+    ("Ada hat die Beispiel GmbH verkauft", "level"), ("Ada sold Beispiel GmbH", "level"),
+    ("Die Beispiel GmbH wurde verkauft", "level"), ("Beispiel GmbH was sold", "level"),
+])
+def test_an_employment_the_row_does_not_state(claim, expected):
+    assert reason(claim, "work_experiences", RUNNING_JOB + "\nemployment_type: Teilzeit") == expected
+
+
+@pytest.mark.parametrize("claim,expected", [
+    ("Ada ist Schweizer", "level"), ("Ada ist Schweizerin", "level"), ("Ada is Swiss", "level"),
+    ("Ada hat die Schweizer Staatsangehörigkeit", "level"), ("Ada hat eine Niederlassungsbewilligung", "level"),
+    ("Ada holds Swiss citizenship", "level"),
+    ("Ada ist in der Schweiz", ""), ("Ada is in Basel", ""),
+])
+def test_where_somebody_lives_is_no_nationality(claim, expected):
+    assert reason(claim, "contact_info", CONTACT + "\ncity: Basel\ncountry: Schweiz") == expected
 
 
 @pytest.mark.parametrize("claim", ["Ada hat einen Master in Data Science", "Ada has a PhD in Data Science"])
@@ -233,6 +308,44 @@ def test_a_degree_the_row_does_not_state(claim):
     ("Ada hat die Migration der Datenbank abgeschlossen", "work_experiences", RUNNING_JOB, ""),
     ("Ada hat den Betrieb der Plattform abgeschlossen", "work_experiences", RUNNING_JOB, "state"),
     ("Ada hat die Arbeit bei der Beispiel GmbH beendet", "work_experiences", RUNNING_JOB, "state"),
+    ("Die Stelle bei der Beispiel GmbH ist beendet", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada hat die Beispiel GmbH verlassen", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada left Beispiel GmbH", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada war bis Mai 2026 bei der Beispiel GmbH", "work_experiences", RUNNING_JOB, "state"),
+    ("Das Projekt ist fertig", "projects", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", "state"),
+    ("Das Projekt ist noch nicht fertig", "projects", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", ""),
+    ("Die Stelle bei Novartis ist beendet", "work_experiences", JOB, ""),
+    ("Ada hat Novartis im August 2024 verlassen", "work_experiences", JOB, ""),
+    ("Ada left Novartis in August 2024", "work_experiences", JOB, ""),
+    ("Ada war bis August 2024 bei Novartis", "work_experiences", JOB, ""),
+    ("Ada schliesst das Studium noch ab", "education", STUDIES, ""),
+    ("Ada will graduate from the Kantonsschule Musterstadt", "education", SCHOOL, "state"),
+    # The row says that it is over, but not that it ended like this.
+    ("Ada wurde bei Novartis entlassen", "work_experiences", JOB, "state"),
+    ("Ada hat bei Novartis gekündigt", "work_experiences", JOB, "state"),
+    ("Ada hat die Lehre bei Novartis abgebrochen", "work_experiences", JOB, "state"),
+    ("Ada was fired by Novartis", "work_experiences", JOB, "state"),
+    ("Ada will nicht mehr bei Novartis arbeiten", "work_experiences", JOB, "state"),
+    ("Ada no longer wants to work at Novartis", "work_experiences", JOB, "state"),
+    ("Ada hat bei Novartis gekündigt", "work_experiences", JOB + "\nresponsibilities: Selbst gekündigt", ""),
+    ("Novartis hat Ada gefeuert", "work_experiences", JOB, "state"),
+    ("Ada kündigte bei Novartis", "work_experiences", JOB, "state"),
+    ("Ada brach die Lehre bei Novartis ab", "work_experiences", JOB, "state"),
+    ("Ada was dismissed by Novartis", "work_experiences", JOB, "state"),
+    ("Ada was laid off by Novartis", "work_experiences", JOB, "state"),
+    ("Ada was let go by Novartis", "work_experiences", JOB, "state"),
+    # The row tells one ending, and the claim another.
+    ("Ada wurde bei Novartis entlassen", "work_experiences", JOB + "\nresponsibilities: Selbst gekündigt", "state"),
+    # A row without dates does not tell it either.
+    ("Ada brach das Projekt ab", "projects", "name: X\ndescription: Prognose der Nachfrage.", "state"),
+    ("Ada hat das Studium nicht abgebrochen", "education", STUDIES, ""),
+    ("Ada ist bei der Beispiel GmbH ausgeschieden", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada hat bei der Beispiel GmbH aufgehört", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada war bis letztes Jahr bei der Beispiel GmbH", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada war bis vor kurzem bei der Beispiel GmbH", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada was at Beispiel GmbH until last year", "work_experiences", RUNNING_JOB, "state"),
+    # Not every "left" is a verb.
+    ("The map is on the left", "projects", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", ""),
 ])
 def test_finished_and_ongoing_are_not_confused(claim, table, document, expected):
     language = "en" if " has " in claim else "de"
@@ -268,6 +381,13 @@ def test_a_contact_row_does_not_tell_what_is_finished():
 def test_a_project_for_a_company_is_no_employment():
     document = "name: PostFinance Horizons\ndescription: Hackathon mit der Fachhochschule, Prognose der Liquidität."
     assert reason("Ada arbeitete bei PostFinance", "projects", document) == "employment"
+    assert reason("PostFinance hat Ada angestellt", "projects", document) == "employment"
+    assert reason("PostFinance hired Ada", "projects", document) == "employment"
+    assert reason("Ada was employed by PostFinance", "projects", document) == "employment"
+    # Used, not hired.
+    assert reason("The project employs a Prognose", "projects", document) == ""
+    assert reason("A Prognose was employed", "projects", document) == ""
+    assert reason("Ada war für die Prognose angestellt", "projects", document + " Ada war dafür angestellt.") == ""
     assert reason("Ada arbeitete bei PostFinance Horizons an der Prognose", "projects", document) == ""
 
 
@@ -291,6 +411,23 @@ def test_the_opposite_of_what_the_row_says():
     assert reason("Paxi hat ein Frontend mit Angular", "projects", PROJECT) == ""
 
 
+@pytest.mark.parametrize("claim,language,expected", [
+    # The row says it with more words, "auf 200 Testfällen".
+    ("Das LLM war genauer als das Gradient-Boosting-Modell", "de", "opposite"),
+    ("Das LLM war genauer als Adas Modell", "de", "opposite"),
+    ("The LLM was more accurate than Ada's model", "en", "opposite"),
+    ("Das LLM war nicht genauer als Adas Modell", "de", ""),
+    ("The LLM was no more accurate than Ada's model", "en", ""),
+    # What the row denies is not in these.
+    ("Ada hat ein Gradient-Boosting-Modell", "de", ""), ("Ada has a gradient boosting model", "en", ""),
+    ("Das LLM hatte 200 Testfälle", "de", ""),
+])
+def test_the_opposite_in_fewer_words_than_the_row(claim, language, expected):
+    row = {"de": "Auf 200 Testfällen war das LLM nicht genauer als mein Gradient-Boosting-Modell.",
+           "en": "On 200 test cases the LLM was no more accurate than my gradient boosting model."}[language]
+    assert reason(claim, "projects", f"name: X\ndescription: {row}", language) == expected
+
+
 @pytest.mark.parametrize("claim,passage,expected", [
     ("Paxi nutzt nicht nur Angular, sondern auch NestJS", "Angular und NestJS", True),
     ("Paxi uses not only Angular but also NestJS", "Angular and NestJS", True),
@@ -300,6 +437,67 @@ def test_the_opposite_of_what_the_row_says():
 ])
 def test_not_only_denies_nothing(claim, passage, expected):
     assert agrees(claim, passage) is expected
+
+
+def test_not_finishing_is_something_else_than_not_being_finished():
+    assert agrees("Ada schliesst das Studium im Januar 2028 ab", "Abschluss im Januar 2028")
+    for never in ("nicht", "nie", "niemals", "auf keinen Fall"):
+        assert not agrees(f"Ada schliesst das Studium {never} ab", "Abschluss im Januar 2028")
+        assert not talks_about_state(f"Ada schliesst das Studium {never} ab")
+
+
+@pytest.mark.parametrize("question,claim,rest", [
+    ("Arbeitet Ada noch bei Novartis?", "Nein, Ada war bis August 2024 dort", "Ada war bis August 2024 dort"),
+    ("Does Ada still work at Novartis?", "No, Ada worked there until 2024", "Ada worked there until 2024"),
+    ("Hat Ada das Studium abgeschlossen?", "Nein, Ada schliesst es im Januar 2028 ab",
+     "Ada schliesst es im Januar 2028 ab"),
+    ("Has Ada graduated?", "No, Ada has not graduated yet", "Ada has not graduated yet"),
+    ("Hat Ada ein gültiges Zertifikat?", "Nein, das Zertifikat ist abgelaufen", "das Zertifikat ist abgelaufen"),
+    # "Noch" and "still" are not needed to ask for today.
+    ("Arbeitet Ada bei Novartis?", "Nein, die Lehre endete 2024", "die Lehre endete 2024"),
+    ("Is Ada at Novartis?", "No, Ada left in 2024", "Ada left in 2024"),
+    ("Does Ada work for Novartis?", "No, Ada left in 2024", "Ada left in 2024"),
+    ("Hat Ada einen Bachelorabschluss?", "Nein, das Studium läuft noch", "das Studium läuft noch"),
+    ("Is Ada done with university?", "No, the BSc is still in progress", "the BSc is still in progress"),
+    ("Hat Ada den Bachelor schon?", "Nein, Ada studiert noch", "Ada studiert noch"),
+    ("Hat Ada bei Novartis programmiert?", "Nein, die Lehre endete 2024", None),
+    ("Ist Ada bei Novartis gewesen?", "Nein, die Lehre endete 2024", None),
+    ("Does Ada have experience at Novartis?", "No, Ada left in 2024", None),
+    # The question is about something else, or the rest does not say what "Nein" says.
+    ("Hat Ada Berufserfahrung?", "Nein, Ada ist derzeit im Studium", None),
+    ("Arbeitet Ada noch bei Novartis?", "Nein, Ada ist noch dort", None),
+    ("Hat Ada das Studium abgeschlossen?", "Nein, Ada hat das Studium abgeschlossen", None),
+    ("Arbeitet Ada noch bei Novartis?", "Nein, Ada kennt Python", None),
+    ("", "Nein, die Lehre ist abgeschlossen", None),
+    # No answer, but the first word of a statement.
+    ("Arbeitet Ada noch dort?", "No longer there since 2024", None),
+    ("Ist die Plattform schon online?", "Nein, sie ist derzeit in der Alpha", "sie ist derzeit in der Alpha"),
+    ("Is the platform online yet?", "No, it is still in its alpha", "it is still in its alpha"),
+    # "Schon" asks for an experience there, and nothing says that there is none.
+    ("Hat Ada schon mit Docker gearbeitet?", "Nein, Ada lernt derzeit Angular", None),
+])
+def test_a_no_that_says_the_same_as_the_rest(question, claim, rest):
+    """What is left is compared with the row. Every other "Nein" needs evidence of its own."""
+    assert without_no(claim, question) == (rest or claim)
+
+
+@pytest.mark.parametrize("question,document,expected", [
+    ("Arbeitet Ada noch bei Novartis?", JOB, True), ("Does Ada still work at Novartis?", JOB, True),
+    ("Ist das ITIL-Zertifikat noch gültig?", CERTIFICATE, True), ("Is the degree finished?", STUDIES, True),
+    ("Rechnet das Sprachmodell selbst?", PROJECT, True), ("Ist die Plattform schon online?", RUNNING_JOB, True),
+    ("Hat Ada einen Bachelorabschluss?", STUDIES, True), ("Ist Ada mit dem Studium fertig?", STUDIES, True),
+    ("Hat Ada einen Masterabschluss?", STUDIES + "\ndescription: Abschluss im Januar 2028.", True),
+    # Another row, or no row at all.
+    ("Hat Ada die Ausbildung abgeschlossen?", RUNNING_JOB, False), ("Studiert Ada derzeit?", JOB, False),
+    ("Ist Adas Zertifikat noch gültig?", JOB, False), ("Arbeitet Ada derzeit bei der Beispiel GmbH?", JOB, False),
+    ("Ist das Docker-Zertifikat noch gültig?", "Das Zertifikat ist abgelaufen\n" + CERTIFICATE, False),
+    ("Arbeitet Ada noch als Data Scientist bei Novartis?", JOB, True),
+    # "Arbeitsplätze" are no work of Ada, and "abgeschlossen" is what every row can say.
+    ("Arbeitet Ada derzeit?", JOB + "\nresponsibilities: 100 Arbeitsplätze", False),
+    ("Hat Ada etwas abgeschlossen?", RUNNING_JOB, False),
+])
+def test_what_a_question_is_about(question, document, expected):
+    assert asks_about(question, document, CORPUS) is expected
 
 
 @pytest.mark.parametrize("claim,table,document,language", [
