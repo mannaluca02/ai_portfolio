@@ -6,11 +6,14 @@ name, a level or a state that the row contradicts or does not contain. They only
 find contradictions. A sentence that passes is not proven to be true.
 """
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.services.document_service import TITLE_FIELDS, document_fields, entry_state
 
 WORD = re.compile(r"[^\W\d_]+(?:[+#]+)?")
+# With its digits: "S3" is not the letter S.
+TOKEN = re.compile(r"[^\W_]+(?:[+#]+)?")
 # Shared beginning that tolerates German endings: "vereinen" and "vereine" match.
 STEM_LENGTH = 6
 NEGATION = re.compile(r"\b(?:nicht|nie|niemals|nein|kein\w*|ohne|weder|anstatt|anstelle|verzicht\w*"
@@ -29,20 +32,20 @@ als auch bei beim dabei damit dadurch dazu dort für mit nach von vom vor zu zum
 oder aber sowie zudem ausserdem heute aktuell derzeit zuvor danach davor später früher seit während laut gemäss
 weiterhin ebenso ebenfalls daher deshalb darum somit insgesamt zusätzlich anschliessend schliesslich hier hierbei
 hierfür dafür dagegen neben nur noch bereits unter zwischen durch gegen ohne um pro je alle alles allen jede jeder
-jedes viele mehrere einige beide beiden wenn wann wie wo was wer warum weil obwohl jedoch dass ob bis ja nein hat
-habe haben hatte ist sind war waren wurde wurden wird werden kann können konnte so sehr mehr also etwa rund
-gemeinsam zusammen zuletzt zunächst anfangs inzwischen mittlerweile momentan nebenbei parallel sonst insbesondere
-dank trotz statt sowohl weder zwar denn nämlich selbst allem darüber hinaus darunter daneben daran darauf daraus darin
-davon hierzu allerdings dennoch trotzdem hingegen immerhin besonders ausserhalb innerhalb gegenüber anhand mithilfe
-mittels aufgrund wegen vorher nachher nachdem seitdem seither bevor sobald solange sofern falls indem damals einst
-zuerst dann jetzt nun bisher bislang meist meistens oft häufig immer stets gern gerne leider konkret genau
+jedes viele vielen mehrere einige beide beiden wenn wann wie wo was wer warum weil obwohl jedoch dass ob bis ja nein
+hat habe haben hatte ist sind war waren wurde wurden wird werden kann können konnte so sehr mehr also etwa rund gemacht
+machte gemeinsam zusammen zuletzt zunächst anfangs inzwischen mittlerweile momentan nebenbei parallel sonst
+insbesondere dank trotz statt sowohl weder zwar denn nämlich selbst allem darüber hinaus darunter daneben daran darauf
+daraus darin davon hierzu allerdings dennoch trotzdem hingegen immerhin besonders ausserhalb innerhalb gegenüber anhand
+mithilfe mittels aufgrund wegen vorher nachher nachdem seitdem seither bevor sobald solange sofern falls indem damals
+einst zuerst dann jetzt nun bisher bislang meist meistens oft häufig immer stets gern gerne leider konkret genau
 the a an of to for with at on and or in his her their he she it they this that these those there its i my we our
 you your yes no both each during after before through together while additionally another some other since using
 within between about into by from via per as also is was are were has have had can could will would which when
 where how why what who such only still even very more most than then so if because although however moreover
 furthermore plus among over under up down out off all any every do does did been being not meanwhile afterwards later
 earlier today now instead thus hence therefore nevertheless despite throughout outside inside across beyond once several
-many few besides overall first finally here
+many few besides overall first finally here total altogether far made s
 """.split())
 # Ordinary nouns of a CV answer. German capitalises every noun, and a portfolio of
 # some 50 rows is not a dictionary: without this list "Jahre" looks like a name.
@@ -58,7 +61,7 @@ element elemente bestandteil bestandteile kategorie kategorien klasse klassen eb
 minderheit drittel viertel durchschnitt mittelwert höhe tiefe breite länge rate quote wahrscheinlichkeit risiko
 ablauf abläufe etappe runde runden versuch versuche durchgang durchgänge ausgang ausgänge verhältnis verfahren regel
 regeln faktor faktoren aspekt aspekte zusammenfassung detail details hinweis hinweise quelle quellen herkunft
-jahr jahre monat monate woche wochen tag tage zeit zeitraum erfahrung erfahrungen kenntnis kenntnisse wissen
+jahr jahre monat monate woche wochen tag tage zeit zeitraum datum erfahrung erfahrungen kenntnis kenntnisse wissen
 fähigkeit fähigkeiten schwerpunkt schwerpunkte fokus ziel ziele zweck aufgabe aufgaben verantwortlichkeit
 verantwortung tätigkeit tätigkeiten rolle rollen funktion funktionen einsatz einsätze bereich bereiche abteilung
 abteilungen team teams mitglied mitglieder projekt projekte arbeit arbeiten praxis theorie methode methoden technik
@@ -84,6 +87,28 @@ buchung buchungen rechnung rechnungen spende spenden verein vereine deutsch engl
 year years month months experience skill skills responsibilities project projects work education degree studies
 student development language languages tool tools software engineering role currently previously technically
 alongside key main
+""".split())
+# Words that only connect the owner with a skill or a project. "Luca nutzt Python"
+# says nothing beyond the name of that row, "Luca unterrichtet Python" does.
+CONNECTING_WORDS = frozenset("""
+kennt kennen nutzt nutzte verwendet verwendete setzt setzte eingesetzt arbeitet arbeitete gearbeitet beherrscht
+umgehen programmieren programmiert programmierte entwickelt entwickelte gebaut baute erstellt erstellte umgesetzt
+erhalten erhielt bestanden absolviert absolvierte abgeschlossen ausgezeichnet eingestuft verfügt besitzt bringt kommt
+spricht nahm teilgenommen beteiligt tätig zuständig bietet umfasst enthält basiert dient gilt stammt befindet heisst
+lautet zählt gehört gehören ermöglicht erreichbar finden begann begonnen startete dauert dauerte läuft erfahrung
+erfahrungen kenntnis kenntnisse fähigkeit fähigkeiten projekt projekte projekten einsatz jahr jahre jahren technologie
+sprache programmiersprache werkzeug
+knows know familiar uses used works worked working experienced program programming skilled develop developed built build
+created obtained received completed passed named holds speaks speak rated listed began started took part joined
+participated lasted runs called serves served offers provides based include includes contains covers handles handled
+find found reached available belongs experience knowledge skill skills project projects year years technology language
+tool
+""".split())
+# Questions about a number or a list are made of these as well. The vocabulary of
+# the rows knows the German words, but hardly any English ones.
+ASKING_WORDS = frozenset("""
+welche welcher welches welchen welchem schon gib gibt nenn nenne zeig zeige bitte mal einmal
+give tell show please done finished ongoing overview alone team teams
 """.split())
 # Roles are stored in English, German answers translate them.
 GERMAN_ROLES = {"developer": "entwickler", "founder": "gründer", "engineer": "ingenieur"}
@@ -245,6 +270,59 @@ def _wrong_figure(claim: str, document: str, language: str) -> bool:
     return any(noun in in_row and not values & in_row[noun] for noun, values in _counted(claim, language).items())
 
 
+# ---------------------------------------------------------------- claims about the other rows
+# What the portfolio has one row for each of. A "Teamprojekt" is a project as well.
+ENTRY = re.compile(r"\w*(?:projekt(?:e[ns]?|s)?|hackathons?|skills?|werkzeuge?[ns]?|zertifikat(?:e[ns]?|s)?|jobs?"
+                   r"|firm(?:a|en)|unternehmens?|ausbildung(?:en)?)|(?:programmier|fremd)?sprachen?|tools?"
+                   r"|auszeichnung(?:en)?|arbeitgebern?s?|(?:an|arbeits)?stell(?:en?|ung(?:en)?)|abschl[uü]ss(?:e[ns]?)?"
+                   r"|projects?|languages?|certificat(?:es?|ions?)|awards?|compan(?:y|ies)|employers?|positions?"
+                   r"|degrees?", re.I)
+# Without re.I: "Cambridge English: First" is a name.
+IN_ORDER = re.compile(r"(?:aller)?(?:erst|letzt|vorletzt|neuest|neust|jüngst|grösst|best)e[mnrs]?"
+                      r"|first|last|latest|newest|recent|biggest|largest|best")
+ONLY = re.compile(r"nur|lediglich|bloss|ausschliesslich|einzige?[mnrs]?|only|solely|exclusively", re.I)
+# But not "personal", "weekly" or "jährlich".
+UNIT = re.compile(r"(?:j[aä]hr|monat|w[oö]ch|t[aä]g|st[uü]nd|person|köpfig|year|month|week|day|hour|people)"
+                  r"(?!al|ly|(?:ent)?lich)", re.I)
+THIS_ONE = frozenset("der die das dem den des dieses diesem diesen am im vom zum zur beim the this that".split())
+
+
+def _about_all_rows(text: str, language: str, title: str = "") -> set[tuple[str, str]]:
+    """What a text says about every row of a kind, or about the others beside the one with this title.
+
+    "an fünf Hackathons" is {("5", "hackat")}, "sein erstes Projekt" {("erst", "projek")}
+    and "nur in Python" {("only", "python")}. "in drei Tagen am Projekt" counts days.
+    """
+    words = re.findall(r"\n|\d+|[^\W\d_]+(?:-[^\W\d_]+)*", _with_digits(NOT_ONLY.sub(" ", text)))
+    names = {word.casefold() for word in WORD.findall(title)}
+    if words and words[0].casefold() not in names:
+        words[0] = words[0].lower()     # "Erstes Projekt …" is no name either
+    found = set()
+    for position, word in enumerate(words):
+        value = _count_or_order(word)
+        for noun in words[position + 1:position + (6 if value == "only" else 4)] if value else ():
+            if noun == "\n" or UNIT.match(noun):
+                break
+            lowered = noun.rpartition("-")[2].casefold()
+            # "5 project members" are not five projects.
+            several = language == "de" or not value.isdigit() or lowered.endswith("s")
+            if ENTRY.fullmatch(lowered) and several or value == "only" and lowered in names:
+                found.add((value, lowered[:STEM_LENGTH]))
+            if lowered in (THIS_ONE if value == "only" else FUNCTION_WORDS) or language == "de" and noun[0].isupper():
+                break
+    return found
+
+
+def _count_or_order(word: str) -> str:
+    """"5" for "fünf", "erst" for "ersten", "only" for "ausschliesslich", "" for any other word."""
+    if ONLY.fullmatch(word):
+        return "only"
+    if IN_ORDER.fullmatch(word):
+        return re.sub(r"e[mnrs]?$", "", word)
+    count = str(NUMBER_WORDS.get(word.casefold(), word))
+    return count if count.isdigit() and 1 < int(count) <= 100 else ""
+
+
 # ---------------------------------------------------------------- names
 @dataclass(frozen=True)
 class Corpus:
@@ -342,6 +420,9 @@ NEEDED_WORDS = [(_words(claim), _words(row or claim)) for claim, row in (
     (r"back-?end\w*", None),
     (r"haupt(?!sächlich)\w*|wichtigste[rs]?|primär\w*|primary|main|most important",
      r"haupt\w*|wichtigste\w*|primär\w*|primary|main|most important|co-?founder|kern"),
+    # Compared with everything else he has done.
+    (r"am (?:besten|längsten|meisten|wenigsten)|jemals|(?:er|sie) je|allererste\w*"
+     r"|ever|any other|(?:among|of) all (?:of )?(?:his|her)|the (?:least|longest)", None),
     # "führte" is missing on purpose: "führte die Migration durch" is no leadership.
     (r"leite(?:t|te|ten)|geleitet|leitung|(?:team)?leiter(?:in)?|führung|geschäftsführer\w*|ceo|led|leads|headed"
      r"|leader|manager|director",
@@ -376,7 +457,14 @@ PRESENT = {
                           r"|(?<!s )(?<!her )(?<!the )studies|(?:ist|is)\b[^,]*\bstudent(?:in)?", "hat", "has"),
     "certificates": _present(VALID.pattern),
 }
+# Their rows have no dates, and nothing in them ends.
+TIMELESS_TABLES = frozenset({"contact_info", "languages", "skills"})
+SPOKEN = {"german": "deutsch", "english": "englisch", "french": "französisch", "italian": "italienisch",
+          "spanish": "spanisch"}
+SPOKEN_NAME = re.compile(rf"\b({'|'.join((*SPOKEN, *SPOKEN.values()))})", re.I)
+SPOKEN_LEVEL = _words(rf"{LEVEL.pattern}|[abc][12]|muttersprach\w*|native|mother tongue")
 EMPLOYED = _words(r"arbeite\w*|gearbeitet|angestellt|beschäftigt|employed|work(?:ed|s|ing)(?! (?:on|with)\b)")
+WITHOUT_EMPLOYER = frozenset({"projects", "skills", "education", "contact_info"})
 AT_COMPANY = re.compile(r"\b(?:bei|at)\s+(?:der\s+|dem\s+|the\s+)?[A-ZÄÖÜ]")
 CLAUSE_END = re.compile(r"[,;:.!?]\s+|\s+[–—-]\s+|\n")
 
@@ -393,6 +481,9 @@ def _wrong_state(claim: str, table: str, fields: dict[str, str], corpus: Corpus)
     if state == "over":
         present = table in PRESENT and PRESENT[table].search(claim) and not _negates(claim)
         return not over and bool(not_over or SAYS_CURRENT.search(claim) or present)
+    if table in TIMELESS_TABLES:
+        # "Studentin" is close to "hat das Studium abgeschlossen".
+        return over and not any(SAYS_OVER.search(value) for value in fields.values())
     return state == "ongoing" and over and not _task_is_over(claim, fields, corpus)
 
 
@@ -401,6 +492,16 @@ def _task_is_over(claim: str, fields: dict[str, str], corpus: Corpus) -> bool:
     place = f"{fields.get('company', '')} {fields.get('institution', '')}"
     return any(SAYS_OVER.search(clause) and _says_all(own_words(claim, corpus), own_words(f"{clause} {place}"))
                for value in fields.values() for clause in CLAUSE_END.split(value))
+
+
+def _spoken(text: str) -> set[str]:
+    return {SPOKEN.get(name.casefold(), name.casefold()) for name in SPOKEN_NAME.findall(text)}
+
+
+def _wrong_language(claim: str, document: str) -> bool:
+    """A level belongs to the language of its row. "Deutsch und Englisch" gives none."""
+    claimed, in_row = _spoken(claim), _spoken(document)
+    return bool(claimed - in_row) and (not claimed & in_row or bool(SPOKEN_LEVEL.search(claim)))
 
 
 def _negates(text: str) -> bool:
@@ -451,20 +552,81 @@ def contradiction(claim: str, table: str, document: str, corpus: Corpus = Corpus
         return "address"
     if _wrong_figure(claim, document, language):
         return "figure"
+    if _about_all_rows(claim, language, title) - _about_all_rows(document, language, title):
+        return "all rows"
     if any(said.search(plain) and not needed.search(evidence) for said, needed in NEEDED_WORDS):
         return "level"
     if _wrong_state(claim, table, fields, corpus):
         return "state"
     if not _negates(claim):
-        # A hackathon for PostFinance is no job at PostFinance.
-        if (table in ("projects", "skills") and EMPLOYED.search(claim)
+        # A hackathon for PostFinance is no job at PostFinance, and a student of the FHNW does not work there.
+        if (table in WITHOUT_EMPLOYER and fields.get("degree_type") != "Ausbildung" and EMPLOYED.search(claim)
                 and AT_COMPANY.search(claim.replace(title, " ") if title else claim)):
             return "employment"
         if _denied(claim, document):
             return "opposite"
+    if table == "languages" and _wrong_language(claim, document):
+        return "name"
     known = frozenset(word.casefold() for word in WORD.findall(evidence))
     known |= {german for english, german in GERMAN_ROLES.items() if english in known}
+    known |= {english for english, german in SPOKEN.items() if german in known}
     words = WORD.findall(plain)
     if words and OPENING_WORD.fullmatch(words[0]) and words[0].casefold() not in corpus.entities:
         words = words[1:]
     return "name" if any(_is_foreign(word, known, corpus) for word in words) else ""
+
+
+# ---------------------------------------------------------------- overviews
+@dataclass(frozen=True)
+class Listing:
+    """A sentence about all rows, computed from them: how many there are, and which.
+
+    A statement that cites it is never shown in its own words. Whatever it says,
+    the visitor reads what the database says, so there is nothing to verify.
+    """
+    lead: str
+    items: tuple[str, ...]
+    language: str = "de"
+
+    @property
+    def text(self) -> str:
+        return f"{self.lead}: {self._joined(self.items)}."
+
+    def about(self, claim: str) -> str:
+        """The sentence with the names that the claim mentions, or with none if it only counts."""
+        named = tuple(name for name in self.items if _mentions(claim, name))
+        if named and len(named) < len(self.items):
+            return f"{self.lead}, {'including' if self.language == 'en' else 'darunter'} {self._joined(named)}."
+        return f"{self.lead}." if not named and shares_a_figure(claim, self.lead) else self.text
+
+    def _joined(self, names: tuple[str, ...]) -> str:
+        return (" and " if self.language == "en" else " und ").join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
+def in_words_of(lists: Sequence[Listing], claim: str, corpus: Corpus = Corpus(), question: str = "") -> str:
+    """What the lists say, as short as the claim and the question allow.
+
+    A claim that says anything beyond the lists gets all names, and so does a question
+    for a name that is on none of them. After "Kennt Luca Kubernetes?" the count alone,
+    "Luca hat 18 Skills", would sound like a yes.
+    """
+    everything = " ".join(listing.text for listing in lists)
+    said = [word for word in TOKEN.findall(claim.casefold())
+            if not (word.isdigit() or word in FUNCTION_WORDS or word in NUMBER_WORDS or word in corpus.names)]
+    asked = [word for word in TOKEN.findall(question.casefold()) if not _is_ordinary(word, corpus)]
+    if not _says_all([*said, *asked], TOKEN.findall(everything.casefold())):
+        return everything
+    return " ".join(listing.about(claim) for listing in lists)
+
+
+def _is_ordinary(word: str, corpus: Corpus) -> bool:
+    """A lowercase word of a question that is no name, as far as the word lists and the rows tell."""
+    return (word.isdigit() or word in corpus.names or word in NUMBER_WORDS
+            or any(word in words for words in (FUNCTION_WORDS, COMMON_WORDS, CONNECTING_WORDS, ASKING_WORDS))
+            or word in corpus.vocabulary and word not in corpus.entities)
+
+
+def _mentions(claim: str, name: str) -> bool:
+    """"Paxi (Pax Digital Advisor)" is also called "Paxi", and "MySQL / MariaDB" "MySQL"."""
+    called = [name, *(part for part in re.split(r"\s+[–/-]\s+|\s*[()]\s*", name) if part)]
+    return any(re.search(rf"(?<!\w){re.escape(part)}(?:s(?!\w)|(?!\w))", claim, re.I) for part in called)

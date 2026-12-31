@@ -9,6 +9,7 @@ from app.config import settings
 from app.schemas.chat import ChatMode
 from app.services import verifier_service
 from app.services.chatbot_service import ChatbotService
+from app.services.claim_rules import Listing
 from app.services.generator_service import GenerationError, Statement
 from app.services.retriever_service import SearchResult
 from app.services.sentence_service import split_sentences
@@ -24,10 +25,10 @@ def supported(verifier, sources, *statements, language="de"):
     return verifier.verify_statements([statement(*each) for each in statements], sources, language=language).is_verified
 
 
-def checked(*supported_by, similarity=0.8):
-    """What the verifier reports: per statement the rows that support it, [] for none."""
-    details = [{"is_verified": bool(rows), "similarity": similarity if rows else 0.1, "sources": rows}
-               for rows in supported_by]
+def checked(*supported_by, similarity=0.8, texts=None):
+    """What the verifier reports: per statement its text and the rows that support it, [] for none."""
+    details = [{"sentence": text, "is_verified": bool(rows), "similarity": similarity if rows else 0.1, "sources": rows}
+               for text, rows in zip(texts or ["Luca nutzt React."] * len(supported_by), supported_by, strict=True)]
     return VerificationResult(all(supported_by), min(d["similarity"] for d in details), details)
 
 
@@ -335,6 +336,7 @@ def chatbot(sources):
     service.generator = Mock()
     service.verifier = Mock()
     service._retrieve_documents = Mock(return_value=sources)
+    service._overviews = Mock(return_value=[])
     service.generator.generate_response.return_value = {
         "statements": [statement("Luca arbeitet bei Google.", 1)], "sources": [],
         "confidence": 0.9, "model": "test", "tokens_used": 20,
@@ -475,20 +477,112 @@ def test_no_arbitrary_recent_records_on_empty_search(sources):
     service.retriever.get_fallback_results.assert_not_called()
 
 
-def test_success_preserves_only_cited_source_indices(chatbot):
+def test_only_cited_sources_are_listed_and_counted_from_one(chatbot):
+    """The second row of the evidence is the only source the visitor sees, so it is number 1."""
     chatbot.generator.generate_response.return_value["statements"] = [statement("Luca nutzt React.", 1, 2)]
     chatbot.verifier.verify_statements.return_value = checked([2])
     result = chatbot.process_message("Welche Technologien?")
     assert result.outcome == "answered"
-    assert result.answer == "Luca nutzt React [2]."
-    assert [s.index for s in result.sources] == [2]
+    assert result.answer == "Luca nutzt React [1]."
+    assert [(s.index, s.title) for s in result.sources] == [(1, "React Arbeit")]
     assert result.verification.is_verified
 
 
 def answer(chatbot, statements, supported_by, language="de"):
     chatbot.generator.generate_response.return_value["statements"] = statements
-    chatbot.verifier.verify_statements.return_value = checked(*supported_by)
+    chatbot.verifier.verify_statements.return_value = checked(*supported_by, texts=[each.text for each in statements])
     return chatbot.process_message("Welche Technologien?", language=language)
+
+
+@pytest.fixture
+def overview():
+    """What overview_service adds to the rows that were found."""
+    return SearchResult(0, "overview", "Skills im Überblick", "", "skills-overview", "skills", "skills-overview", 0.0, {})
+
+
+def test_an_overview_stands_behind_the_rows_and_can_be_cited(chatbot, sources, overview):
+    chatbot._overviews.return_value = [overview]
+    result = answer(chatbot, [statement("Luca kennt Python und React.", 3)], [[3]])
+    given = chatbot.generator.generate_response.call_args.args[1]
+    assert given == [*sources, overview]
+    # A number has to mean the same row to the model and to the check.
+    assert chatbot.verifier.verify_statements.call_args.args[1] == given
+    assert chatbot.verifier.verify_statements.call_args.kwargs["question"] == "Welche Technologien?"
+    assert result.answer == "Luca kennt Python und React [1]."
+    assert [(s.index, s.table, s.slug) for s in result.sources] == [(1, "overview", "skills-overview")]
+
+
+def test_sources_are_numbered_in_the_order_the_visitor_reads_them(chatbot, overview):
+    chatbot._overviews.return_value = [overview]
+    result = answer(chatbot, [statement("Luca kennt Python und React.", 3), statement("Luca arbeitet bei Google.", 1),
+                              statement("Luca nutzt React und Python.", 2, 3)], [[3], [], [2, 3]])
+    assert result.answer == "Luca kennt Python und React [1]. Luca nutzt React und Python [1][2]."
+    assert [(s.index, s.title) for s in result.sources] == [(1, "Skills im Überblick"), (2, "React Arbeit")]
+
+
+def test_the_visitor_reads_the_text_of_the_check(chatbot, overview):
+    """A statement about all rows comes back in the words of the overview, and its lists are one source."""
+    other = SearchResult(0, "overview", "Skills im Überblick", "", "skills-overview", "skills", "skills-overview", 0.0, {})
+    chatbot._overviews.return_value = [overview, other]
+    chatbot.generator.generate_response.return_value["statements"] = [
+        statement("Er kann viel.", 3), statement("Er kann noch mehr.", 4), statement("Er kann wirklich viel.", 3)]
+    chatbot.verifier.verify_statements.return_value = checked([3], [4], [3], texts=[
+        "Luca hat 18 Skills.", "Luca kennt 4 Programmiersprachen.", "Luca hat 18 Skills."])
+    result = chatbot.process_message("Welche Skills hat Luca?")
+    # Said once, although two statements chose it.
+    assert result.answer == "Luca hat 18 Skills [1]. Luca kennt 4 Programmiersprachen [1]."
+    assert [(s.index, s.slug) for s in result.sources] == [(1, "skills-overview")]
+    assert result.metadata["statements_dropped"] == 0
+
+
+def test_a_sentence_said_twice_keeps_the_sources_of_both(chatbot):
+    result = answer(chatbot, [statement("Luca nutzt React.", 1), statement("Luca nutzt React.", 2)], [[1], [2]])
+    assert result.answer == "Luca nutzt React [1][2]."
+
+
+def test_a_computed_sentence_can_open_the_answer(chatbot, overview):
+    """It is complete by itself. "Er nutzt auch React." needs the sentence before it."""
+    overview.listing = Listing("Luca hat 2 Skills", ("Python", "React"))
+    chatbot._overviews.return_value = [overview]
+    result = answer(chatbot, [statement("Luca arbeitet bei Google.", 1), statement("Er nutzt auch React.", 2),
+                              statement("Luca hat 2 Skills.", 3), statement("Python nutzt er seit 2020.", 1)], [[], [2], [3], [1]])
+    assert result.outcome == "answered"
+    assert result.answer == "Luca hat 2 Skills [1]. Python nutzt er seit 2020 [2]."
+    assert result.metadata["statements_dropped"] == 2
+
+
+def test_an_overview_is_never_quoted_as_an_excerpt(chatbot, overview):
+    """It was not found for this question, it is always there."""
+    chatbot._overviews.return_value = [overview]
+    result = chatbot.process_message("Welche Skills hat Luca?")
+    assert result.outcome == "source_fallback" and "Überblick" not in result.answer
+    assert "overview" not in {source.table for source in result.sources}
+    assert result.metadata["results_count"] == 2
+
+
+def test_an_overview_alone_does_not_ask_the_model(chatbot, overview):
+    chatbot._retrieve_documents.return_value = []
+    chatbot._overviews.return_value = [overview]
+    assert chatbot.process_message("Hat Luca Erfahrung mit COBOL?").outcome == "no_information"
+    chatbot.generator.generate_response.assert_not_called()
+
+
+def test_excerpts_need_no_overview(chatbot, monkeypatch):
+    chatbot.process_message("Welche Skills?", ChatMode.LISTEN)
+    monkeypatch.setattr(settings, "SKIP_VERIFICATION", True)
+    chatbot.process_message("Welche Skills?")
+    chatbot._overviews.assert_not_called()
+
+
+@pytest.mark.parametrize("mode,limit,use_mmr", [(ChatMode.NATURAL, 12, False), (ChatMode.LISTEN, 5, True)])
+def test_the_model_gets_more_rows_than_a_visitor_reads(chatbot, sources, mode, limit, use_mmr):
+    """Diversity makes a short list of excerpts readable. The model needs every row
+    about the topic, and MMR replaced the second one with something unrelated."""
+    del chatbot._retrieve_documents
+    chatbot.retriever.search.return_value = sources
+    chatbot.process_message("Welche Projekte?", mode)
+    asked = chatbot.retriever.search.call_args.kwargs
+    assert (asked["limit"], asked["use_mmr"]) == (limit, use_mmr)
 
 
 def test_an_unsupported_addition_is_left_out_instead_of_the_whole_answer(chatbot):
@@ -551,7 +645,8 @@ def test_an_english_excerpt_is_not_announced_as_german(chatbot, sources):
 def test_each_language_is_checked_with_its_own_threshold(chatbot, language):
     result = answer(chatbot, [statement("Luca nutzt React.", 2)], [[2]], language)
     expected = settings.VERIFICATION_THRESHOLD_EN if language == "en" else settings.VERIFICATION_THRESHOLD
-    assert chatbot.verifier.verify_statements.call_args.kwargs == {"threshold": expected, "language": language}
+    asked = chatbot.verifier.verify_statements.call_args.kwargs
+    assert (asked["threshold"], asked["language"]) == (expected, language)
     assert result.verification.threshold == expected
 
 

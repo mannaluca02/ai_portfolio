@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.schemas.chat import ChatMode, ChatResponse, SourceReference, VerificationResult
 from app.services.generator_service import GenerationError, get_generator_service
-from app.services.retriever_service import RetrieverService
+from app.services.overview_service import overview_sources
+from app.services.retriever_service import RetrieverService, SearchResult
 from app.services.sentence_service import ends_with_abbreviation, first_sentence
 from app.services.verifier_service import get_verifier_service
 
@@ -33,6 +34,11 @@ UNVERIFIED_INTRO = ("Dafür habe ich keine geprüfte Antwort. Das kommt deiner F
 # candidates in the best row's own section is worth +2 clean lists at no cost on
 # these vectors (15 -> 17); it was measured as costing recall on the previous
 # ones, so it is re-checked whenever the corpus is re-embedded.
+# Re-checked on 2026-12-31 for the search that returns twelve rows without MMR
+# (32 labelled questions): right 28, clean 26, unrelated 4, nothing shown 0. The
+# eight rows with MMR gave 27, 25, 5 and 0. In English 26, 24, 4 and 2 instead of
+# 25, 24, 5 and 2. A floor of 0.36 would find two more there, but also quote rows
+# for all ten questions the portfolio cannot answer instead of eight.
 EXCERPT_FLOOR = 0.40
 EXCERPT_GAP = 0.03
 EXCERPT_LIMIT = 2
@@ -51,6 +57,7 @@ OUTAGE_INTRO_EN = "The AI service is not responding right now. These are the clo
 
 class ChatbotService:
     def __init__(self, db: Session):
+        self.db = db
         self.retriever = RetrieverService(db)
         self.generator = get_generator_service()
         self.verifier = get_verifier_service()
@@ -58,37 +65,47 @@ class ChatbotService:
     def process_message(self, message: str, mode: ChatMode = ChatMode.NATURAL, *, language: str = "de") -> ChatResponse:
         start = perf_counter()
         timings = {"retrieval": 0, "generation": 0, "verification": 0}
+        # The legacy performance setting SKIP_VERIFICATION selects safe excerpts.
+        generate = mode == ChatMode.NATURAL and not settings.SKIP_VERIFICATION
         results = self._retrieve_documents(message, mode, language)
+        overviews = self._overviews(language) if results and generate else []
         timings["retrieval"] = round((perf_counter() - start) * 1000)
         if not results:
             response = self._no_information(mode, language)
-        elif mode == ChatMode.LISTEN or settings.SKIP_VERIFICATION:
-            # The legacy performance setting now selects safe excerpts.
-            response = self._source_fallback(results, mode, language)
+        elif generate:
+            response = self._natural_response(message, results, overviews, timings, language)
         else:
-            response = self._natural_response(message, results, timings, language)
+            response = self._source_fallback(results, mode, language)
         response.metadata = {**(response.metadata or {}), "timings_ms": timings,
                              "processing_time_ms": round((perf_counter() - start) * 1000)}
         logger.info("Chat outcome=%s reason=%s timings_ms=%s", response.outcome,
                     response.metadata.get("fallback_reason"), timings)
         return response
 
+    def _overviews(self, language="de"):
+        return overview_sources(self.db, language)
+
     def _retrieve_documents(self, message, mode, language="de"):
         # Preserve recall but never fill an empty search with unrelated recent rows.
+        natural = mode == ChatMode.NATURAL
         words = len(message.split())
         base = 0.3 if mode == ChatMode.LISTEN else 0.35
         threshold = 0.15 if words <= 3 else max(0.2, base - 0.1) if words <= 6 else base
-        results = self.retriever.search(query=message, limit=8 if mode == ChatMode.NATURAL else 5,
-                                        similarity_threshold=threshold, use_mmr=True, language=language)
+        # The model needs every row about the topic. MMR replaced the second one with
+        # something unrelated, which only makes a short list of excerpts more readable.
+        results = self.retriever.search(query=message, limit=12 if natural else 5,
+                                        similarity_threshold=threshold, use_mmr=not natural, language=language)
         if not results:
             return []
         top = max(result.similarity for result in results)
         return [result for result in results if top - result.similarity <= 0.25]
 
-    def _natural_response(self, message, results, timings, language="de"):
+    def _natural_response(self, message, results, overviews, timings, language="de"):
+        # The overviews were not found, so only the results are ever quoted as excerpts.
+        evidence = [*results, *overviews]
         started = perf_counter()
         try:
-            generated = self.generator.generate_response(message, results, language=language)
+            generated = self.generator.generate_response(message, evidence, language=language)
         except GenerationError as error:
             # Expected, and already logged by the generator.
             return self._source_fallback(results, ChatMode.NATURAL, language, error.reason)
@@ -107,28 +124,49 @@ class ChatbotService:
         threshold = settings.VERIFICATION_THRESHOLD_EN if language == "en" else settings.VERIFICATION_THRESHOLD
         started = perf_counter()
         try:
-            checked = self.verifier.verify_statements(statements, results, threshold=threshold, language=language)
+            checked = self.verifier.verify_statements(statements, evidence, threshold=threshold, language=language,
+                                                      question=message)
         except Exception:
             logger.exception("Verification unavailable; using source excerpts")
             return self._source_fallback(results, ChatMode.NATURAL, language, "verifier_error")
         finally:
             timings["verification"] = round((perf_counter() - started) * 1000)
-        # The first statement answers the question, the others only add to it. One
-        # of them without support is left out, it does not cost the whole answer.
-        if not checked.details[0].get("is_verified"):
+        # The first statement answers the question, the others only add to it. One of
+        # them without support is left out. If it is the first, only a computed
+        # sentence can take its place, because it needs none before it.
+        opening = next((place for place, detail in enumerate(checked.details) if detail.get("is_verified")
+                        and (place == 0 or evidence[detail["sources"][0] - 1].listing)), None)
+        if opening is None:
             return self._source_fallback(results, ChatMode.NATURAL, language, "rejected")
 
-        supported = [(statement.text, detail["sources"]) for statement, detail in zip(statements, checked.details)
-                     if detail["is_verified"]]
-        confidence = min(detail["similarity"] for detail in checked.details if detail["is_verified"])
-        cited = {number for _, numbers in supported for number in numbers}
-        return ChatResponse(answer=self._compose(supported, language), outcome="answered", mode=ChatMode.NATURAL,
-                            sources=[s for s in self._sources(results) if s.index in cited],
+        supported = [detail for detail in checked.details[opening:] if detail["is_verified"]]
+        confidence = min(detail["similarity"] for detail in supported)
+        texts, cited = self._renumber(supported, evidence)
+        return ChatResponse(answer=self._compose(texts, language), outcome="answered", mode=ChatMode.NATURAL,
+                            sources=self._sources(cited),
                             confidence=confidence,
                             verification=VerificationResult(is_verified=True, confidence=confidence, threshold=threshold),
                             metadata={"model": generated.get("model"), "tokens_used": generated.get("tokens_used"),
                                       "results_count": len(results),
                                       "statements_dropped": len(statements) - len(supported)})
+
+    @staticmethod
+    def _renumber(supported, evidence) -> tuple[list[tuple[str, list[int]]], list[SearchResult]]:
+        """The texts with the numbers of their sources, and these sources, counted from 1.
+
+        The model could cite more than thirty documents, the visitor sees the few it
+        did cite. All lists of an overview are one source, and two statements that
+        say the same become one with the sources of both.
+        """
+        def entry(number: int) -> tuple[str, str]:
+            return evidence[number - 1].table, evidence[number - 1].slug
+
+        cited = {entry(number): evidence[number - 1] for detail in supported for number in detail["sources"]}
+        place = {key: number for number, key in enumerate(cited, 1)}
+        texts: dict[str, set[int]] = {}
+        for detail in supported:
+            texts.setdefault(detail["sentence"], set()).update(place[entry(number)] for number in detail["sources"])
+        return [(text, sorted(numbers)) for text, numbers in texts.items()], list(cited.values())
 
     @staticmethod
     def _compose(statements, language) -> str:

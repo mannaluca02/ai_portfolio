@@ -94,7 +94,7 @@ def _as_date(value: Any) -> date | None:
         return None
 
 
-def _today() -> date:
+def local_today() -> date:
     """Local date on purpose: the age a Swiss visitor expects, not a UTC one."""
     return datetime.now().astimezone().date()
 
@@ -104,7 +104,7 @@ def age_in_years(birth_date: Any, *, today: date | None = None) -> int | None:
     birth = _as_date(birth_date)
     if birth is None:
         return None
-    today = today or _today()
+    today = today or local_today()
     years = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
     return years if years >= 0 else None
 
@@ -151,7 +151,7 @@ def document_text(table: str, row: Mapping[str, Any], *, phone_numbers: Sequence
     if table not in DOCUMENT_FIELDS:
         raise ValueError(f"Unsupported portfolio table: {table}")
     values = {field: _value(row.get(field)) for field in DOCUMENT_FIELDS[table]}
-    values.update(_computed(table, row, today or _today(), language))
+    values.update(_computed(table, row, today or local_today(), language))
     denied = [*phone_numbers]
     if row.get("phone"):
         denied.append(str(row["phone"]))

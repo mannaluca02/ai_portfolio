@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "corpus_version": "production-log-2026-09-10+public-api-review-2026-09-11+birth-date-2026-09-12+languages-2026-09-13+public-api-review-2026-12-31",
-  "notes": "Twelve questions with the log* prefix are the owner's verbatim production chat log of 2026-09-10 and are the primary regression target; six of them worked in production and act as anchors. The q* entries are candidate questions, fifteen source-reviewed against the public API, the rest pending. The yn* entries are yes/no questions. The trap* entries, like q38 to q40, ask for something the data does not contain, so the only correct outcome is no_information. Source review is in source_review.json. No birth date invented.",
+  "notes": "Twelve questions with the log* prefix are the owner's verbatim production chat log of 2026-09-10 and are the primary regression target; six of them worked in production and act as anchors. The q* entries are candidate questions, fifteen source-reviewed against the public API, the rest pending. The yn* entries are yes/no questions. The trap* entries, like q38 to q40, ask for something the data does not contain, so the only correct outcome is no_information. Source review is in source_review.json. No birth date invented. Sources of the table overview are computed from all rows by overview_service and accepted where such a list or profile answers the question.",
   "questions": [
     {
       "id": "log01",
@@ -20,6 +20,10 @@
         {
           "table": "education",
           "slug": "edu-berufsmaturitaet-basel"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -50,6 +54,10 @@
         {
           "table": "contact_info",
           "slug": "contact"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [
@@ -177,6 +185,10 @@
         {
           "table": "skills",
           "slug": "skill-java"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "required_answer_fragments": [
@@ -198,6 +210,10 @@
         {
           "table": "projects",
           "slug": "project-postfinance-horizons"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "required_answer_fragments": [
@@ -215,6 +231,10 @@
         {
           "table": "skills",
           "slug": "skill-agile"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "required_answer_fragments": [
@@ -248,6 +268,10 @@
         {
           "table": "contact_info",
           "slug": "contact"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log."
@@ -285,6 +309,10 @@
         {
           "table": "education",
           "slug": "edu-bsc-data-science-fhnw"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log."
@@ -351,6 +379,10 @@
         {
           "table": "projects",
           "slug": "project-postfinance-horizons"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log."
@@ -575,6 +607,10 @@
         {
           "table": "contact_info",
           "slug": "contact"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "notes": "Source-reviewed from public portfolio APIs; see source_review.json. Candidate question, not claimed to be from the missing log."
@@ -640,6 +676,10 @@
         {
           "table": "languages",
           "slug": "lang-englisch"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -655,6 +695,10 @@
         {
           "table": "languages",
           "slug": "lang-deutsch"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [
@@ -680,6 +724,14 @@
         {
           "table": "skills",
           "slug": "skill-php"
+        },
+        {
+          "table": "skills",
+          "slug": "skill-typescript"
+        },
+        {
+          "table": "overview",
+          "slug": "skills-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -701,6 +753,10 @@
         {
           "table": "contact_info",
           "slug": "contact"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -720,6 +776,10 @@
         {
           "table": "certificates",
           "slug": "cert-cambridge-fce"
+        },
+        {
+          "table": "overview",
+          "slug": "profile-overview"
         }
       ],
       "required_answer_fragments": [],
@@ -739,6 +799,10 @@
         {
           "table": "projects",
           "slug": "project-postfinance-horizons"
+        },
+        {
+          "table": "overview",
+          "slug": "projects-overview"
         }
       ],
       "required_answer_fragments": [],

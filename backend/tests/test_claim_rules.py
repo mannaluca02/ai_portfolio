@@ -239,10 +239,45 @@ def test_finished_and_ongoing_are_not_confused(claim, table, document, expected)
     assert reason(claim, table, document, language) == expected
 
 
+@pytest.mark.parametrize("claim,document,expected", [
+    ("Ada spricht Englisch auf Niveau B2", "name: Englisch\nlevel: B2", ""),
+    ("Ada spricht Deutsch auf Niveau B2", "name: Englisch\nlevel: B2", "name"),
+    ("Adas Deutschkenntnisse sind auf Niveau B2", "name: Englisch\nlevel: B2", "name"),
+    ("Ada speaks German at level B2", "name: English\nlevel: B2", "name"),
+    # The rows are stored in German.
+    ("Ada's native language is German", "name: Deutsch\nlevel: Muttersprache", ""),
+    ("Ada is a native speaker of English", "name: Deutsch\nlevel: Muttersprache", "name"),
+    # Said of both, without a level.
+    ("Ada spricht Deutsch und Englisch", "name: Deutsch\nlevel: Muttersprache", ""),
+    ("Ada spricht Deutsch und Englisch auf Niveau B2", "name: Englisch\nlevel: B2", "name"),
+    ("Ada spricht Deutsch und Englisch als Muttersprache", "name: Deutsch\nlevel: Muttersprache", "name"),
+])
+def test_a_level_belongs_to_the_language_of_its_row(claim, document, expected):
+    assert reason(claim, "languages", document) == expected
+
+
+def test_a_contact_row_does_not_tell_what_is_finished():
+    """Close enough to pass: "Studentin" and "hat das Studium abgeschlossen"."""
+    student = CONTACT + "\ntitle: Studentin"
+    assert reason("Ada hat das Studium abgeschlossen", "contact_info", student) == "state"
+    assert reason("Ada ist derzeit Studentin", "contact_info", student) == ""
+    assert reason("Ada hat eine Lehre abgeschlossen", "contact_info", student + "\nbio: Lehre abgeschlossen.") == ""
+    assert reason("Ada hat das Studium abgeschlossen", "languages", "name: Deutsch\nlevel: Muttersprache") == "state"
+
+
 def test_a_project_for_a_company_is_no_employment():
     document = "name: PostFinance Horizons\ndescription: Hackathon mit der Fachhochschule, Prognose der Liquidität."
     assert reason("Ada arbeitete bei PostFinance", "projects", document) == "employment"
     assert reason("Ada arbeitete bei PostFinance Horizons an der Prognose", "projects", document) == ""
+
+
+def test_studying_somewhere_is_no_employment_but_an_apprenticeship_is():
+    student = "institution: Fachhochschule (FHNW)\ndegree: BSc\ndegree_type: Bachelor\nend_date: läuft noch"
+    assert reason("Ada arbeitet bei der FHNW", "education", student) == "employment"
+    assert reason("Ada arbeitet bei der FHNW", "contact_info", CONTACT + "\ntitle: Studentin, FHNW") == "employment"
+    assert reason("Ada studiert bei der FHNW", "education", student) == ""
+    apprentice = "institution: Beispiel AG\ndegree: Informatikerin EFZ\ndegree_type: Ausbildung\nend_date: 2024-07-31 (beendet)"
+    assert reason("Ada hat bei der Beispiel AG gearbeitet", "education", apprentice) == ""
 
 
 def test_the_opposite_of_what_the_row_says():
@@ -265,6 +300,66 @@ def test_the_opposite_of_what_the_row_says():
 ])
 def test_not_only_denies_nothing(claim, passage, expected):
     assert agrees(claim, passage) is expected
+
+
+@pytest.mark.parametrize("claim,table,document,language", [
+    # The 5 is the size of the team, the 3 the years of experience, the 4 those at Novartis.
+    ("Ada hat an 5 Hackathons teilgenommen", "projects", PROJECT, "de"),
+    ("Ada took part in five hackathons", "projects", PROJECT, "en"),
+    ("Ada kennt drei weitere Programmiersprachen", "skills", SKILL, "de"),
+    ("Ada hat bei vier Firmen gearbeitet", "work_experiences", JOB, "de"),
+    ("Ada hatte vier Anstellungen", "work_experiences", JOB, "de"),
+    ("Paxi war Adas erstes grosses Projekt", "projects", PROJECT, "de"),
+    ("Novartis was the last company Ada worked for", "work_experiences", JOB, "en"),
+    ("Paxi ist Adas einziges Hackathon-Projekt", "projects", PROJECT, "de"),
+    ("Ada has only taken part in one hackathon", "projects", PROJECT, "en"),
+    ("Ada programmiert nur in Python", "skills", SKILL, "de"),
+    # "personal" is no person, and a sentence may start with the word that counts.
+    ("Paxi is one of Ada's 5 personal projects", "projects", PROJECT, "en"),
+    ("First hackathon project of Ada was Paxi", "projects", PROJECT, "en"),
+    ("Erstes Projekt von Ada war Paxi", "projects", PROJECT, "de"),
+    ("Paxi ist Adas einziges Teamprojekt", "projects", PROJECT, "de"),
+    ("Ada hat bei vier Pharmafirmen gearbeitet", "work_experiences", JOB, "de"),
+    # "team_size: 5" and the next line are no statement about five companies.
+    ("Ada worked for 5 companies", "projects", PROJECT + "\nclient_company: Pax", "en"),
+])
+def test_one_row_says_nothing_about_the_others(claim, table, document, language):
+    assert reason(claim, table, document, language) == "all rows"
+
+
+@pytest.mark.parametrize("claim,table,document,language", [
+    ("Das Projekt entstand in drei Tagen im 5erteam", "projects", PROJECT, "de"),
+    ("In three days the project took second place", "projects", PROJECT, "en"),
+    ("Ada hat 3 Jahre Erfahrung in der Programmiersprache Python", "skills", SKILL, "de"),
+    ("Ada machte eine vierjährige Ausbildung", "education", "degree: EFZ\nduration: 4 Jahre", "de"),
+    ("In nur drei Tagen entstand Paxi", "projects", PROJECT, "de"),
+    ("Paxi nutzt nicht nur Angular als Werkzeug", "projects", PROJECT, "de"),
+    ("Ada arbeitete als Einzige am Projekt", "projects", "name: X\nteam_size: 1", "de"),
+    ("Ada only built the frontend of Paxi", "projects", PROJECT, "en"),
+    ("Ada hat das Cambridge English: First Zertifikat", "certificates", "name: Cambridge English: First (FCE)", "de"),
+    ("Cambridge English: First is a certificate for English", "certificates", "name: Cambridge English: First (FCE)", "en"),
+    ("First Certificate in English is what Ada holds", "certificates", "name: Cambridge English: First Certificate", "en"),
+    ("Her English is backed by the Cambridge English: First certificate", "languages",
+     "name: Englisch\ndescription: Belegt durch Cambridge English: First (FCE).", "en"),
+    ("Paxi entstand an einem 72-Stunden-Hackathon", "projects", PROJECT + "\nyour_role: Hackathon, 72 Stunden", "de"),
+    ("The 5 project members built Paxi", "projects", PROJECT, "en"),
+    # The row itself says so, in one form or another.
+    ("Die App unterstützt vier Sprachen", "projects", "name: X\ndescription: Texte in vier Sprachen.", "de"),
+    ("X lässt sich nur per Sprache bedienen", "projects", "name: X\ndescription: Bedient ausschliesslich per Sprache.", "de"),
+    ("Mit X hat Ada ihr erstes Projekt gebaut", "projects", "name: X\ndescription: In diesem ersten Projekt lernte Ada viel.", "de"),
+])
+def test_words_that_say_nothing_about_the_other_rows(claim, table, document, language):
+    assert reason(claim, table, document, language) == ""
+
+
+@pytest.mark.parametrize("claim,language,expected", [
+    ("Python ist die Sprache, mit der Ada am längsten arbeitet", "de", "level"),
+    ("Python kann Ada besser als alles, was sie je gelernt hat", "de", "level"),
+    ("Ada knows Python better than any other language", "en", "level"),
+    ("Python is the best choice for the analysis", "en", ""),
+])
+def test_a_comparison_with_the_other_rows(claim, language, expected):
+    assert reason(claim, "skills", SKILL + " Best choice for the analysis.", language) == expected
 
 
 def test_a_denied_word_inside_a_longer_one_denies_nothing():

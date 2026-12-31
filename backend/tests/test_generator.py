@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import settings
-from app.services import generator_service
+from app.services import generator_service, overview_service
 from app.services.generator_service import GenerationError, PortfolioAnswer
 from app.services.retriever_service import SearchResult
 
@@ -163,6 +163,14 @@ def test_not_found_is_an_answer_of_its_own(client, generator):
     assert client.responses.parse.call_count == 1
 
 
+def test_every_source_reaches_the_model_under_its_number(client, generator):
+    """The check counts the same list, and the overviews stand at its end."""
+    client.responses.parse.return_value = reply(("Luca nutzt Tool15.", [15]))
+    result = generator.generate_response("Welche Tools?", [source(n, f"Tool{n}") for n in range(1, 16)])
+    assert "[15] name: Tool15" in client.responses.parse.call_args.kwargs["input"]
+    assert statements(result) == [("Luca nutzt Tool15.", [15])]
+
+
 def test_no_evidence_never_reaches_the_model(client, generator):
     result = generator.generate_response('Unknown', [])
     assert result['found'] is False and not result['sources']
@@ -290,6 +298,13 @@ def test_prompt_credits_the_owner_only_with_his_own_part(language, rule):
     """No word rule catches "Luca built the backend" where a teammate did."""
     generator = generator_service.GeneratorService.__new__(generator_service.GeneratorService)
     assert rule in generator._build_system_prompt(language)
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_prompt_calls_the_profile_by_the_title_it_carries(language):
+    """The lists are sentences without a title, the profile starts with one."""
+    generator = generator_service.GeneratorService.__new__(generator_service.GeneratorService)
+    assert overview_service.WORDS[language]["titles"][-1] in generator._build_system_prompt(language)
 
 
 def test_english_personal_answers_identify_the_owner_without_inventing_age():
