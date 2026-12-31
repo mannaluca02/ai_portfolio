@@ -292,6 +292,28 @@ def test_a_statement_that_cites_a_list_is_replaced_by_it(verifier, text, sources
     assert detail["is_verified"] and detail["sources"] == [2]
 
 
+@pytest.mark.parametrize("first,second,said", [
+    ("Ada hat an 2 Hackathon-Projekten gearbeitet.", "Dazu gehört unter anderem Paxi.", HACKATHONS.text),
+    ("Ada hat an 2 Hackathon-Projekten gearbeitet.", "Ada hat an Paxi gearbeitet.",
+     "Ada hat an 2 Hackathon-Projekten gearbeitet, darunter Paxi (Pax Digital Advisor)."),
+])
+def test_two_statements_about_one_list_become_one_sentence(verifier, first, second, said):
+    """The count and then the names is how a model answers "Wie viele?". Each of them
+    alone would repeat the beginning of the other."""
+    details = verifier.verify_statements(
+        [Statement(text=first, sources=[2]), Statement(text="Ada kennt Docker.", sources=[1]), Statement(text=second, sources=[2])],
+        [listed(BEGINNER), listed(HACKATHONS)]).details
+    assert [detail["sentence"] for detail in details] == [said, BEGINNER.text, said]
+
+
+def test_the_order_of_two_cited_lists_does_not_matter(verifier):
+    details = verifier.verify_statements(
+        [Statement(text="Ada hat an 2 Hackathon-Projekten gearbeitet.", sources=[1, 2]),
+         Statement(text="Ada hat 2 Skills auf dem Niveau Beginner.", sources=[2, 1])],
+        [listed(BEGINNER), listed(HACKATHONS)]).details
+    assert details[0]["sentence"] == details[1]["sentence"]
+
+
 def test_the_question_reaches_the_lists(verifier):
     count = [Statement(text="Ada hat an 2 Hackathon-Projekten gearbeitet.", sources=[1])]
     said = [verifier.verify_statements(count, [listed(HACKATHONS)], question=question).details[0]["sentence"]

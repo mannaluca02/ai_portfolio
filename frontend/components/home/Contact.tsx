@@ -93,7 +93,7 @@ export default function Contact() {
 
         {/* Section Title */}
         <FadeInSection delay={100}>
-          <h2 className="text-5xl md:text-6xl font-semibold tracking-tight text-text-light dark:text-text-dark">
+          <h2 className="text-5xl max-[389px]:text-4xl md:text-6xl font-semibold tracking-tight text-text-light dark:text-text-dark">
             {t('title')}
           </h2>
         </FadeInSection>

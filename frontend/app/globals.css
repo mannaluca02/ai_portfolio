@@ -42,6 +42,12 @@
     overflow: hidden;
   }
 
+  /* The chat covers the page. The gutter stays, or the page would jump when the scrollbar goes. */
+  html.chat-open {
+    overflow: hidden;
+    scrollbar-gutter: stable;
+  }
+
   .lenis.lenis-scrolling iframe {
     pointer-events: none;
   }

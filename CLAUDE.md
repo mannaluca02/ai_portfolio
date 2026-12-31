@@ -69,6 +69,10 @@ The chatbot supports two modes:
     among them, and the visitor reads the computed sentence, not the LLM's own
   - The overviews are read once a day. After a change to the data, restart the
     backend
+  - A follow-up question ("Und was hat er dort gemacht?") arrives with the last two
+    questions and their answers (`ChatRequest.history`). The LLM first writes it out as
+    a question of its own (`standalone_question()`), and search, answer and check only
+    see that one. Earlier answers are never evidence
   - Responses are verified against source material to prevent hallucinations
   - English questions are searched on the German embeddings, but the evidence is
     the translated row (`content_translations`), for the model and the verifier
@@ -156,6 +160,7 @@ psql -f backend/database/supabase-script.sql
 
 - 50 requests per day per IP
 - 400 requests per month per IP
+- 500 requests per day for all visitors together, which caps the bill
 - ~2.8-3.2s response time
 - Token Limit: Max 500 tokens per LLM response (JSON included)
 
@@ -171,6 +176,12 @@ psql -f backend/database/supabase-script.sql
 - Uses `DailyMonthlyRateLimiter` class with automatic counter resets
 - Rate limit headers included in API responses: `X-RateLimit-Daily-Remaining`, `X-RateLimit-Monthly-Remaining`
 - Tracks usage per IP address and per chat mode independently
+- The visitor's address comes from the Next.js proxy (`frontend/app/api/chat/route.ts`)
+  and is only believed together with `CHAT_PROXY_SECRET`. The backend is public, so
+  everybody without the secret counts together, or a made-up address would be a new limit
+- Addresses stay in memory only, never in the log, and are forgotten when the month is
+  over. The privacy page (`frontend/app/[locale]/datenschutz/page.tsx`) promises this and
+  names the limits, so change it together with them
 
 ## Key Technologies
 
@@ -230,8 +241,11 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 - `BGE_MODEL_PATH`: Path to bge-m3 model (default: `./app/ml_models/bge-m3`)
 - `RATE_LIMIT_NATURAL_DAILY`: Daily limit for natural mode (default: 50)
 - `RATE_LIMIT_NATURAL_MONTHLY`: Monthly limit for natural mode (default: 400)
+- `RATE_LIMIT_NATURAL_TOTAL_DAILY`: Daily limit for all visitors together (default: 500)
 - `RATE_LIMIT_LISTEN_DAILY`: Daily limit for listen mode (default: 40)
 - `RATE_LIMIT_LISTEN_MONTHLY`: Monthly limit for listen mode (default: 200)
+- `CHAT_PROXY_SECRET`: The same value here and in Vercel. Without it all visitors share
+  one counter (default: empty)
 - `CORS_ORIGINS`: Comma-separated allowed origins
 
 **Note**: Rate limits are enforced per IP address and tracked separately for each chat mode. Both daily and monthly limits must be satisfied for a request to succeed.
@@ -260,7 +274,8 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
   the evidence the model sees (`document_service.DERIVED_FIELDS`). The length of
   a job and whether an entry is over or has expired are computed the same way.
 7. **Counts and lists are written by the code** (`overview_service.py`): a
-  statement that cites a list is replaced by its computed sentence, true or not.
+  statement that cites a list is replaced by its computed sentence, true or not,
+  and several about the same list by one.
   This is as short as the statement (the count, or the entries it names), and
   complete as soon as the statement says anything that is not on the list or the
   question asks for a name that is not. The profile is no list, its rows are

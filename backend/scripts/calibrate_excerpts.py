@@ -61,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.disable(logging.INFO)
     dataset = json.loads(args.dataset.read_text())
-    questions = [q for q in dataset["questions"] if q.get("reviewed")
+    # A follow-up question is written out before the search ever sees it.
+    questions = [q for q in dataset["questions"] if q.get("reviewed") and not q.get("history")
                  and (args.ids is None or q["id"] in args.ids)]
     if not questions:
         print("No reviewed questions selected", file=sys.stderr)

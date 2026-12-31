@@ -96,7 +96,7 @@ class VerifierService:
         if any(not text.strip() for parts in evidence for _, text in parts):
             return VerificationResult(False, 0.0, [{"error": "Missing evidence text"}])
         corpus = Corpus(cached_subject_names(), cached_corpus_entities(), cached_corpus_vocabulary())
-        lists = [[row for row in statement.sources if sources[row - 1].listing] for statement in statements]
+        lists = [sorted(row for row in statement.sources if sources[row - 1].listing) for statement in statements]
         checks = [[] if listed else
                   [[self._prepare(sentence.strip(" .!?"), row, table, text, corpus, language, question)
                     for row in statement.sources for table, text in evidence[row - 1]]
@@ -107,7 +107,9 @@ class VerifierService:
         for number, (statement, sentences, listed) in enumerate(zip(statements, checks, lists), 1):
             detail = self._judge(statement, sentences, threshold)
             if listed:
-                text = in_words_of([sources[row - 1].listing for row in listed], statement.text, corpus, question)
+                # Whatever else the answer says about these lists: the visitor reads one sentence.
+                claims = " ".join(other.text for other, rows in zip(statements, lists) if rows == listed)
+                text = in_words_of([sources[row - 1].listing for row in listed], claims, corpus, question)
                 detail = {"sentence": text, "similarity": 1.0, "is_verified": True, "sources": listed, "reason": ""}
             details.append(detail)
             if not detail["is_verified"]:

@@ -135,7 +135,7 @@
     "toggleMenu": "Toggle menu"
   },
   "ChatbotWidget": {
-    "limit": "You have reached your chat limit. Please try again later.",
+    "limit": "The chat limit has been reached. Please try again later.",
     "busy": "The chat is busy. Please try again shortly.",
     "timeout": "The request is taking too long. Please try again.",
     "unavailable": "The chat is unavailable. Please try again later.",
@@ -148,6 +148,19 @@
     "excerpts": "Portfolio excerpts",
     "noAnswer": "No supported answer",
     "placeholder": "Ask me a question...",
-    "invalidResponse": "The answer could not be verified. Please try again."
+    "invalidResponse": "The answer could not be verified. Please try again.",
+    "open": "Open chat",
+    "close": "Close chat",
+    "conversation": "Conversation",
+    "question": "Your question",
+    "you": "You",
+    "send": "Send question",
+    "loading": "Looking for the answer and checking it.",
+    "startQuestions": {
+      "work": "Where has Luca worked?",
+      "skill": "Has Luca worked with PyTorch?",
+      "project": "What is the Product Affinity Model?",
+      "internship": "Is Luca looking for an internship?"
+    }
   }
 }

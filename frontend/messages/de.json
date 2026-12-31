@@ -135,7 +135,7 @@
     "toggleMenu": "Toggle menu"
   },
   "ChatbotWidget": {
-    "limit": "Dein Chat-Limit ist erreicht. Bitte versuche es später erneut.",
+    "limit": "Das Chat-Limit ist erreicht. Bitte versuche es später erneut.",
     "busy": "Der Chat ist gerade ausgelastet. Bitte versuche es in Kürze erneut.",
     "timeout": "Die Anfrage dauert zu lange. Bitte versuche es erneut.",
     "unavailable": "Der Chat ist gerade nicht verfügbar. Bitte versuche es später erneut.",
@@ -148,6 +148,19 @@
     "excerpts": "Portfolio-Auszüge",
     "noAnswer": "Keine belegte Antwort",
     "placeholder": "Stell mir eine Frage...",
-    "invalidResponse": "Die Antwort konnte nicht geprüft werden. Bitte versuche es erneut."
+    "invalidResponse": "Die Antwort konnte nicht geprüft werden. Bitte versuche es erneut.",
+    "open": "Chat öffnen",
+    "close": "Chat schliessen",
+    "conversation": "Gesprächsverlauf",
+    "question": "Deine Frage",
+    "you": "Du",
+    "send": "Frage senden",
+    "loading": "Die Antwort wird gesucht und geprüft.",
+    "startQuestions": {
+      "work": "Wo hat Luca gearbeitet?",
+      "skill": "Hat Luca mit PyTorch gearbeitet?",
+      "project": "Was ist das Product Affinity Model?",
+      "internship": "Sucht Luca gerade ein Praktikum?"
+    }
   }
 }

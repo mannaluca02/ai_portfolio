@@ -218,16 +218,17 @@ ai_portfolio/
 
 ### User Query (Natural-Modus)
 1. Frontend → Backend API (`POST /api/chatbot/query`)
-2. Rate Limiting Check
-3. Query Validation & Blockwords Filter
-4. Embedding Generation (bge-m3)
-5. Similarity Search in PostgreSQL (pgvector), dazu berechnete Überblicke (Listen, Anzahlen, Kurzprofil)
-6. Context Building mit Metadaten
-7. LLM Response Generation (OpenAI, jede Aussage mit Quelle)
-8. Semantic Verification (Anti-Hallucination)
-9. Link Generation (deterministische URLs)
-10. Response mit klickbaren Quellen
-11. Frontend Display mit Smooth-Scroll zu Sections
+2. Rate Limiting Check, je Besucher und für alle zusammen
+3. Anschlussfrage mit dem Gespräch davor eigenständig ausschreiben (LLM)
+4. Query Validation & Blockwords Filter
+5. Embedding Generation (bge-m3)
+6. Similarity Search in PostgreSQL (pgvector), dazu berechnete Überblicke (Listen, Anzahlen, Kurzprofil)
+7. Context Building mit Metadaten
+8. LLM Response Generation (OpenAI, jede Aussage mit Quelle)
+9. Semantic Verification (Anti-Hallucination)
+10. Link Generation (deterministische URLs)
+11. Response mit klickbaren Quellen
+12. Frontend Display mit Smooth-Scroll zu Sections
 
 ### Database Update Flow
 1. PostgreSQL INSERT/UPDATE
@@ -296,6 +297,7 @@ ai_portfolio/
 ```env
 NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
+CHAT_PROXY_SECRET=...           # gleicher Wert wie im Backend, ohne NEXT_PUBLIC_
 ```
 
 ### Backend (.env)
@@ -303,8 +305,12 @@ NEXT_PUBLIC_SITE_URL=http://localhost:3000
 DATABASE_URL=postgresql://user:password@host:5432/database
 OPENAI_API_KEY=sk-...
 BGE_MODEL_PATH=./app/ml_models/bge-m3
-RATE_LIMIT_NATURAL_MODE=10
-RATE_LIMIT_LISTEN_MODE=40
+RATE_LIMIT_NATURAL_DAILY=50
+RATE_LIMIT_NATURAL_MONTHLY=400
+RATE_LIMIT_NATURAL_TOTAL_DAILY=500
+RATE_LIMIT_LISTEN_DAILY=40
+RATE_LIMIT_LISTEN_MONTHLY=200
+CHAT_PROXY_SECRET=...           # gleicher Wert wie im Frontend
 CORS_ORIGINS=http://localhost:3000,https://portfolio.com
 ```
 

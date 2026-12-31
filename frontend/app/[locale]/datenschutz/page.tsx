@@ -30,7 +30,7 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
             Zurück zur Startseite
           </Link>
           <h1 className="text-4xl md:text-5xl font-bold text-text-light dark:text-text-dark mb-4">
-            Datenschutzerklärung
+            Datenschutz&shy;erklärung
           </h1>
           <p className="text-text-secondary-light dark:text-text-secondary-dark">
             Letzte Aktualisierung: {new Date().toLocaleDateString('de-CH')}
@@ -104,6 +104,30 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
 
               <div className="pt-4">
                 <p className="font-medium text-text-light dark:text-text-dark mb-2">
+                  Backend-Hosting (Railway)
+                </p>
+                <p>
+                  Der Server, der die Portfolio-Daten ausliefert und den Chatbot betreibt, läuft bei
+                  der Railway Corporation (USA). In seinen Protokollen stehen der Zeitpunkt und die
+                  ersten 50 Zeichen jeder Chat-Frage, bei einer Anschlussfrage samt dem, worauf sie
+                  sich bezieht, aber keine IP-Adressen von Besuchern. Railway löscht die Protokolle
+                  nach 7 Tagen.
+                </p>
+                <p className="mt-2">
+                  Weitere Informationen:{' '}
+                  <a
+                    href="https://railway.com/legal/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-tekhelet hover:text-tekhelet/80 dark:text-tekhelet dark:hover:text-tekhelet/80 transition-colors"
+                  >
+                    Railway Privacy Policy
+                  </a>
+                </p>
+              </div>
+
+              <div className="pt-4">
+                <p className="font-medium text-text-light dark:text-text-dark mb-2">
                   Datenbank (Supabase)
                 </p>
                 <p>
@@ -148,10 +172,20 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                   Verarbeitete Daten
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>Ihre Chat-Nachrichten (Fragen an den Chatbot)</li>
-                  <li>IP-Adresse (zu Rate-Limiting-Zwecken, siehe Abschnitt 5)</li>
+                  <li>Ihre Fragen an den Chatbot</li>
+                  <li>
+                    Ab der zweiten Frage auch die letzten zwei Fragen mit ihren Antworten, damit der
+                    Chatbot versteht, worauf Sie sich beziehen
+                  </li>
                   <li>Zeitpunkt der Anfrage</li>
+                  <li>
+                    IP-Adresse (zu Rate-Limiting-Zwecken, siehe Abschnitt 5). OpenAI erhält sie nicht.
+                  </li>
                 </ul>
+                <p className="mt-2">
+                  Der Gesprächsverlauf wird nicht auf dem Server gespeichert. Er steht nur in Ihrem
+                  Browser, bis Sie die Seite neu laden oder schliessen.
+                </p>
               </div>
 
               <div>
@@ -220,8 +254,13 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                   Limits
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>Natural Mode (KI-Antworten): 20 Anfragen pro Tag, 100 pro Monat</li>
-                  <li>Listen Mode (Suchfunktion): 40 Anfragen pro Tag, 200 pro Monat</li>
+                  <li>
+                    Natural Mode (KI-Antworten): 50 Anfragen pro Tag und 400 pro Monat je IP-Adresse,
+                    dazu höchstens 500 pro Tag für alle Besucher zusammen
+                  </li>
+                  <li>
+                    Listen Mode (Suchfunktion): 40 Anfragen pro Tag und 200 pro Monat je IP-Adresse
+                  </li>
                 </ul>
               </div>
 
@@ -231,8 +270,8 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                 </p>
                 <p>
                   Die IP-Adressen werden ausschliesslich im Arbeitsspeicher des Servers gehalten
-                  und automatisch nach Ablauf der Zählperiode (täglich/monatlich) gelöscht.
-                  Es erfolgt keine permanente Speicherung.
+                  und spätestens am ersten Tag nach Ablauf des Monats automatisch gelöscht, bei
+                  einem Neustart des Servers sofort. Es erfolgt keine permanente Speicherung.
                 </p>
               </div>
 
