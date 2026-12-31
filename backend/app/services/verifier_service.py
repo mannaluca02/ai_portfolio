@@ -1,104 +1,67 @@
-"""Conservative citation and similarity checks, not a proof of factual truth."""
+"""Checks every generated sentence against the portfolio rows it cites.
+
+A sentence is supported when one cited row does not contradict its words and
+figures (claim_rules) and makes a statement that is close enough to it
+(embeddings). This is a conservative check, not a proof of factual truth.
+"""
+import logging
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from app.config import settings
+from app.services.claim_rules import (
+    ADDRESS,
+    LEVEL,
+    STEM_LENGTH,
+    WORD,
+    WORKED_ALONE,
+    Corpus,
+    agrees,
+    contradiction,
+    figures,
+    own_words,
+    shares_a_figure,
+    talks_about_state,
+)
+from app.services.document_service import (
+    NAMED_TABLES,
+    TITLE_FIELDS,
+    document_fields,
+    document_passages,
+)
 from app.services.embedding_service import get_embedding_service
+from app.services.generator_service import Statement
 from app.services.query_service import (
     cached_corpus_entities,
-    cached_corpus_terms,
+    cached_corpus_vocabulary,
     cached_subject_names,
 )
 from app.services.retriever_service import SearchResult
 from app.services.sentence_service import continues_sentence, split_sentences
 
+logger = logging.getLogger(__name__)
+
 CITATION = re.compile(r"\[(\d+)\]")
-# Shared prefix length that tolerates German declension without letting an
-# unrelated entity through: "vereinen"/"vereine" match, "google" matches nothing.
-STEM_LENGTH = 6
-# Capitalised words that carry no entity claim, including sentence-initial ones.
-_FUNCTION_WORD_TEXT = """
-der die das den dem des ein eine einen einem eines kein keine keinen
-er sie es ihm ihn sein seine seiner seinem ihre ihrer dessen
-dies diese dieser dieses diesem als auch bei beim dabei damit dazu dort
-für fuer mit nach von vom vor zu zum zur in im an am auf aus über ueber
-und oder aber sowie zudem ausserdem außerdem heute aktuell derzeit
-zuvor danach davor später frueher früher seit während waehrend laut gemäss
-gemaess weiterhin ebenso ebenfalls dadurch daher deshalb darum somit insgesamt
-zusätzlich zusaetzlich anschliessend anschließend schliesslich schließlich
-hier hierbei hierfür hierfuer dafür dafuer dagegen neben nur noch bereits
-the a an of to for with at on and or in his her their he she it they this that
-i my we our you your
-"""
-FUNCTION_WORDS = frozenset(_FUNCTION_WORD_TEXT.split())
-
-# Ordinary German a CV answer uses. These are nouns, not entities: a 44-row
-# corpus is not a dictionary, so without this list correct sentences were
-# rejected over words like "Jahre" or "Verantwortlichkeiten". Allowing them
-# asserts nothing; the similarity threshold still has to support the sentence.
-_COMMON_WORD_TEXT = """
-jahr jahre jahren monat monate monaten woche wochen tag tage zeit zeitraum
-erfahrung erfahrungen kenntnis kenntnisse wissen faehigkeit fähigkeit
-faehigkeiten fähigkeiten schwerpunkt schwerpunkte fokus ziel ziele zweck
-aufgabe aufgaben verantwortlichkeit verantwortlichkeiten taetigkeit tätigkeit
-taetigkeiten tätigkeiten rolle rollen funktion einsatz einsaetze einsätze
-bereich bereiche abteilung abteilungen team teams mitglied mitglieder
-projekt projekte projekten arbeit arbeiten praxis theorie methode methoden
-ansatz vorgehen umsetzung entwicklung entwicklungen aufbau einfuehrung
-einführung migration integration analyse auswertung ergebnis ergebnisse
-sprache sprachen technologie technologien werkzeug werkzeuge system systeme
-plattform plattformen anwendung anwendungen loesung lösung loesungen lösungen
-modell modelle daten datensatz software hardware schnittstelle schnittstellen
-studium ausbildung lehre praktikum abschluss abschluesse abschlüsse note noten
-schule hochschule universitaet universität semester modul module kurs kurse
-unternehmen firma firmen arbeitgeber kunde kunden branche level niveau stufe
-beispiel beispiele thema themen inhalt inhalte grundlage grundlagen teil teile
-anzahl menge groesse größe dauer beginn ende stand bereits fachbereich
-anstellung anstellungen handle profil account konto benutzername nutzername
-adresse standort ort orte titel position positionen stelle stellen link links
-seite webseite website eintrag eintraege einträge angabe angaben liste
-year years month months experience skills responsibilities projects work education
-degree studies student development languages tools software engineering role
-currently previously since during also additionally including uses used has have
-"""
-COMMON_WORDS = frozenset(_COMMON_WORD_TEXT.split())
-# Matched by stem as well, so German inflection does not need to be enumerated:
-# "Benutzernamen" and "Anstellungen" resolve through "benutzername"/"anstellung".
-COMMON_STEMS = frozenset(word[:STEM_LENGTH] for word in COMMON_WORDS
-                         if len(word) >= STEM_LENGTH)
-
-# Month names per ISO month, German and English. Added to the evidence only for
-# the months a row actually contains (see _facts_match).
-ISO_DATE = re.compile(r"\d{4}-(\d{2})-\d{2}")
-_MONTHS = (
-    ("januar", "january"), ("februar", "february"), ("maerz", "märz", "march"),
-    ("april",), ("mai", "may"), ("juni", "june"), ("juli", "july"),
-    ("august",), ("september",), ("oktober", "october"),
-    ("november",), ("dezember", "december"),
-)
-MONTH_NAMES = {f"{index:02d}": frozenset(names) for index, names in enumerate(_MONTHS, 1)}
-
-NEGATION = re.compile(r"\b(?:nicht|nie|niemals|kein\w*|ohne|not|never|no|without)\b", re.IGNORECASE)
-NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-WORD = re.compile(r"[^\W\d_]+(?:[+#]+)?", re.UNICODE)
-
-
-def _numeric_values(text: str) -> set[str]:
-    """Numbers in a canonical form, so "3" and "3.0" compare equal.
-
-    A German decimal comma is read as a decimal point. Anything that is not a
-    plain number is kept verbatim and therefore still has to match exactly.
-    """
-    values = set()
-    for token in NUMBER.findall(text):
-        canonical = token.replace(",", ".")
-        try:
-            values.add(str(float(canonical)))
-        except ValueError:
-            values.add(canonical)
-    return values
+# Words that only connect the owner with a skill or a project. "Luca nutzt Python"
+# says nothing beyond the name of that row, "Luca unterrichtet Python" does.
+CONNECTING_WORDS = frozenset("""
+kennt kennen nutzt nutzte verwendet verwendete setzt setzte eingesetzt arbeitet arbeitete gearbeitet beherrscht
+umgehen programmieren programmiert programmierte entwickelt entwickelte gebaut baute erstellt erstellte gemacht machte
+umgesetzt erhalten erhielt bestanden absolviert absolvierte abgeschlossen ausgezeichnet eingestuft verfügt besitzt
+bringt kommt spricht nahm teilgenommen beteiligt tätig zuständig bietet umfasst enthält basiert dient gilt stammt
+befindet heisst lautet zählt gehört gehören ermöglicht erreichbar finden begann begonnen startete dauert dauerte läuft
+erfahrung erfahrungen kenntnis kenntnisse fähigkeit fähigkeiten projekt projekte projekten einsatz jahr jahre jahren
+technologie sprache programmiersprache werkzeug
+knows know familiar uses used works worked working experienced program programming skilled develop developed built build
+made created obtained received completed passed named holds speaks speak rated listed began started took part joined
+participated lasted runs called serves served offers provides based include includes contains covers handles handled
+find found reached available belongs experience knowledge skill skills project projects year years technology language
+tool
+""".split())
 
 
 class VerificationResult:
@@ -111,123 +74,152 @@ class VerificationResult:
         return vars(self)
 
 
+@dataclass
+class _Check:
+    """One sentence against one row: what to compare, or why there is nothing to compare."""
+    row: int
+    reason: str = ""
+    claim: str = ""
+    passages: list[str] = field(default_factory=list)
+    similarity: float = 0.0
+
+
 class VerifierService:
     def __init__(self):
         self.embedding_service = get_embedding_service()
         self.verification_threshold = settings.VERIFICATION_THRESHOLD
 
-    def verify_response(self, response: str, sources: list[SearchResult], *, threshold=None, language: str = "de"):
+    def verify_statements(self, statements: Sequence[Statement], sources: list[SearchResult], *,
+                          threshold: float | None = None, language: str = "de") -> VerificationResult:
+        """Check each statement on its own. `details` keeps their order.
+
+        Every sentence of a statement needs a cited row that supports it alone.
+        `sources` of a detail lists the rows that do, by their number.
+        """
         threshold = self.verification_threshold if threshold is None else threshold
+        evidence = [source.evidence_text() for source in sources]
+        if not statements or not sources:
+            return VerificationResult(False, 0.0, [{"error": "Missing answer or sources"}])
+        if any(not text.strip() for text in evidence):
+            return VerificationResult(False, 0.0, [{"error": "Missing evidence text"}])
+        corpus = Corpus(cached_subject_names(), cached_corpus_entities(), cached_corpus_vocabulary())
+        checks = [[[self._prepare(sentence.strip(" .!?"), row, sources[row - 1].table, evidence[row - 1], corpus, language)
+                    for row in statement.sources]
+                   for sentence in split_sentences(statement.text, language)]
+                  for statement in statements]
+        self._compare([check for sentences in checks for rows in sentences for check in rows if check.passages])
+        details = []
+        for number, (statement, sentences) in enumerate(zip(statements, checks), 1):
+            detail = self._judge(statement, sentences, threshold)
+            details.append(detail)
+            if not detail["is_verified"]:
+                logger.info("Statement %d of %d is not supported: %s (similarity %.2f)",
+                            number, len(statements), detail["reason"], detail["similarity"])
+        return VerificationResult(all(detail["is_verified"] for detail in details),
+                                  min(detail["similarity"] for detail in details), details)
+
+    def verify_response(self, response: str, sources: list[SearchResult], *, threshold: float | None = None,
+                        language: str = "de") -> VerificationResult:
+        """The same check for a text with [N] citations, one per sentence."""
         if not response or not sources:
             return VerificationResult(False, 0.0, [{"error": "Missing answer or sources"}])
-        sentences = self._split_into_sentences(response, language=language)
-        if not sentences:
-            return VerificationResult(False, 0.0, [{"error": "No factual statements"}])
-        evidence = [source.evidence_text() for source in sources]
-        if any(not text or not text.strip() for text in evidence):
-            return VerificationResult(False, 0.0, [{"error": "Missing evidence text"}])
-        claims = []
-        for sentence in sentences:
-            indices = [int(n) for n in CITATION.findall(sentence)]
+        statements = []
+        for sentence in split_sentences(response, language):
+            rows = [int(number) for number in CITATION.findall(sentence)]
             claim = CITATION.sub("", sentence).strip(" .!?•*-\t")
-            # A citation anywhere in the sentence counts. Requiring it in final
-            # position rejected correct answers over punctuation alone.
-            if (not indices or not claim or any(i < 1 or i > len(sources) for i in indices)
-                    or "[" in claim or "]" in claim):
+            if not rows or not claim or any(row < 1 or row > len(sources) for row in rows) or "[" in claim or "]" in claim:
                 return VerificationResult(False, 0.0, [{"error": "Invalid or missing citation"}])
-            claims.append((claim, indices))
-
-        # Deduplicated by exact text. Retrieval vectors encode different text and
-        # must not be substituted for verification embeddings. Evidence is row
-        # text and identical across requests, so it is cached and only the
-        # model's own sentences are encoded per request.
-        claim_texts = list(dict.fromkeys(claim for claim, _ in claims))
-        evidence_texts = list(dict.fromkeys(evidence))
-        claim_vectors = self.embedding_service.generate_embeddings(claim_texts)
-        evidence_vectors = self.embedding_service.embed_documents(evidence_texts)
-        if (len(claim_vectors) != len(claim_texts)
-                or len(evidence_vectors) != len(evidence_texts)):
-            return VerificationResult(False, 0.0, [{"error": "Incomplete embeddings"}])
-        lookup = dict(zip(claim_texts, claim_vectors))
-        lookup.update(zip(evidence_texts, evidence_vectors))
-        details = []
-        for claim, indices in claims:
-            scores = []
-            for index in indices:
-                source_text = evidence[index - 1]
-                if not self._facts_match(claim, source_text):
-                    continue
-                a, b = lookup[claim], lookup[source_text]
-                denominator = np.linalg.norm(a) * np.linalg.norm(b)
-                score = float(np.dot(a, b) / denominator) if denominator else 0.0
-                if np.isfinite(score):
-                    scores.append(max(0.0, min(1.0, score)))
-            similarity = max(scores, default=0.0)
-            details.append({"sentence": claim, "similarity": similarity,
-                            "is_verified": similarity >= threshold})
-        # A high average cannot hide even one unsupported statement.
-        return VerificationResult(all(d["is_verified"] for d in details),
-                                  min(d["similarity"] for d in details), details)
+            statements.append(Statement(text=claim, sources=rows))
+        return self.verify_statements(statements, sources, threshold=threshold, language=language)
 
     @staticmethod
-    def _facts_match(claim: str, evidence: str) -> bool:
-        # Compare values, not spelling: the row stores "3.0" while a natural
-        # answer says "3 Jahre". A year or a grade the row does not contain is
-        # still rejected.
-        if not _numeric_values(claim) <= _numeric_values(evidence):
-            return False
-        # Only the claim's own negation is decisive. Evidence is a whole row, and
-        # a single unrelated "nie" in a long description (PostFinance: "das
-        # Sprachmodell rechnet nie") otherwise rejected every plain statement
-        # about that row. A claim that negates what the row asserts still has to
-        # clear the similarity threshold.
-        if NEGATION.search(claim) and not NEGATION.search(evidence):
-            return False
-        # Entity check: an invented name such as "Google" is still rejected, but
-        # German declension is not. "Vereinen" and "Vereine" share a stem, so the
-        # claim is no longer discarded for grammar alone. This heuristic does not
-        # establish logical entailment.
-        evidence_words = {word.casefold() for word in WORD.findall(evidence)}
-        # Rows store dates as 2020-08-10, so no month name appears anywhere in
-        # the corpus, and a natural "am 10. August 2020" looked invented. Only
-        # the months the row actually contains are added, so a wrong month is
-        # still caught.
-        for month in ISO_DATE.findall(evidence):
-            evidence_words |= MONTH_NAMES.get(month, frozenset())
-        evidence_stems = {word[:STEM_LENGTH] for word in evidence_words
-                          if len(word) >= STEM_LENGTH}
-        vocabulary, blob = cached_corpus_terms()
-        entities = cached_corpus_entities()
-        allowed = FUNCTION_WORDS | COMMON_WORDS | cached_subject_names()
-        for word in WORD.findall(claim):
-            lowered = word.casefold()
-            if (not word[0].isupper() or lowered in allowed or lowered in evidence_words
-                    or (len(lowered) >= STEM_LENGTH
-                        and (lowered[:STEM_LENGTH] in evidence_stems
-                             or lowered[:STEM_LENGTH] in COMMON_STEMS))):
-                continue
-            # Named in the portfolio but belonging to a different row: this is a
-            # cross-row mixup, such as citing the room booker's "Microsoft" as a
-            # technology of the PostFinance project.
-            if lowered in entities:
-                return False
-            # Ordinary German the portfolio itself uses ("Projekt", "Sprache",
-            # also inside a compound) asserts no entity; the similarity score
-            # still has to support the sentence.
-            if lowered in vocabulary or (len(lowered) >= STEM_LENGTH and lowered in blob):
-                continue
-            # Neither ordinary German nor anything the portfolio mentions: the
-            # model introduced it ("Google", "ETH").
-            return False
-        return True
+    def _prepare(claim: str, row: int, table: str, document: str, corpus: Corpus, language: str) -> _Check:
+        reason = contradiction(claim, table, document, corpus, language)
+        if reason:
+            return _Check(row, reason)
+        aspects = _aspects(claim)
+        shared = set(corpus.names)
+        # A project or a skill is called by its name in most claims about it. That
+        # name is no evidence, and it would make a false claim look close.
+        if table in NAMED_TABLES:
+            title = document_fields(document).get(TITLE_FIELDS.get(table, "name"), "")
+            title_words = [word.casefold() for word in WORD.findall(title)]
+            if aspects or _says_more_than(title_words, claim, corpus):
+                shared |= {word + ending for word in title_words if len(word) > 2 for ending in ("", "s")}
+            else:
+                aspects = aspects | {"name"}
+        passages = _evidence_for(claim, table, document, aspects, language)
+        return _Check(row, "" if passages else "no passage", _without(claim, shared), passages)
 
-    # German sentence rules are shared with the excerpt fallback; see
-    # sentence_service. Kept as methods because callers and tests use them.
+    def _compare(self, checks: list[_Check]) -> None:
+        """The closest passage decides. One batch per side, row texts come from the cache."""
+        if not checks:
+            return
+        claims = list(dict.fromkeys(check.claim for check in checks))
+        passages = list(dict.fromkeys(text for check in checks for text in check.passages))
+        claim_vectors = dict(zip(claims, map(_unit, self.embedding_service.generate_embeddings(claims)), strict=True))
+        passage_vectors = dict(zip(passages, map(_unit, self.embedding_service.embed_documents(passages)), strict=True))
+        for check in checks:
+            closest = max(float(claim_vectors[check.claim] @ passage_vectors[text]) for text in check.passages)
+            check.similarity = max(0.0, min(1.0, closest))
+
+    @staticmethod
+    def _judge(statement: Statement, sentences: list[list[_Check]], threshold: float) -> dict[str, Any]:
+        supporting = [[check.row for check in rows if check.passages and check.similarity >= threshold]
+                      for rows in sentences]
+        is_verified = bool(supporting) and all(supporting)
+        best = [max(rows, key=lambda check: check.similarity) for rows in sentences if rows]
+        weakest = min(best, key=lambda check: check.similarity, default=_Check(0, "no source"))
+        return {"sentence": statement.text, "similarity": weakest.similarity, "is_verified": is_verified,
+                "sources": sorted({row for rows in supporting for row in rows}) if is_verified else [],
+                "reason": "" if is_verified else weakest.reason or "similarity"}
+
+    # Shared with the excerpt fallback, see sentence_service. Kept as methods
+    # because tests use them.
     _continues_sentence = staticmethod(continues_sentence)
     _split_into_sentences = staticmethod(split_sentences)
 
-    def verify_with_threshold(self, response, sources, threshold):
-        return self.verify_response(response, sources, threshold=threshold)
+
+def _aspects(claim: str) -> frozenset[str]:
+    """What the claim is about, in the terms of Passage."""
+    return frozenset(kind for kind, applies in {
+        "figure": figures(claim), "address": ADDRESS.search(claim), "level": LEVEL.search(claim),
+        "state": talks_about_state(claim), "alone": WORKED_ALONE.search(claim)}.items() if applies)
+
+
+def _says_more_than(title_words: list[str], claim: str, corpus: Corpus) -> bool:
+    stems = {word[:STEM_LENGTH] for word in title_words}
+    return any(word[:STEM_LENGTH] not in stems and word not in CONNECTING_WORDS for word in own_words(claim, corpus))
+
+
+def _evidence_for(claim: str, table: str, document: str, aspects: frozenset[str], language: str) -> list[str]:
+    """The passages of a row that can support this claim, see Passage for the kinds."""
+    said = {word.casefold() for word in WORD.findall(claim)}
+    technologies, texts = [], []
+    for kind, text in document_passages(table, document, language):
+        if kind == "technology":
+            if any(word.casefold() in said for word in WORD.findall(text)):
+                technologies.append(text)
+        elif kind == "statement" or kind in aspects or kind == "address" and text.casefold() in claim.casefold():
+            # "läuft noch" and "nicht abgeschlossen" are the same state, the rule has compared them.
+            if kind == "state" or agrees(claim, text):
+                texts.append(text)
+    if technologies and agrees(claim, ""):
+        texts.append(", ".join(technologies))
+    return [text for text in texts if shares_a_figure(claim, text)] if "figure" in aspects else texts
+
+
+def _without(text: str, words: set[str]) -> str:
+    if not words:
+        return text
+    pattern = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    shorter = re.sub(rf"(?<!\w)(?:{pattern})(?!\w)", " ", text, flags=re.IGNORECASE)
+    return " ".join(shorter.split()).strip(" -–,.") or text
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    length = np.linalg.norm(vector)
+    return vector / length if length else vector
 
 
 _verifier_service = None

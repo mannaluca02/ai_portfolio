@@ -9,9 +9,20 @@ from app.config import settings
 from app.schemas.chat import ChatMode
 from app.services import verifier_service
 from app.services.chatbot_service import ChatbotService
-from app.services.generator_service import GenerationError
+from app.services.generator_service import GenerationError, Statement
 from app.services.retriever_service import SearchResult
 from app.services.verifier_service import VerificationResult, VerifierService
+
+
+def statement(text, *numbers):
+    return Statement(text=text, sources=list(numbers))
+
+
+def checked(*supported_by, similarity=0.8):
+    """What the verifier reports: per statement the rows that support it, [] for none."""
+    details = [{"is_verified": bool(rows), "similarity": similarity if rows else 0.1, "sources": rows}
+               for rows in supported_by]
+    return VerificationResult(all(supported_by), min(d["similarity"] for d in details), details)
 
 
 @pytest.fixture
@@ -101,8 +112,10 @@ def test_german_declension_no_longer_rejects_a_supported_claim(verifier, sources
 
 def test_unrelated_negation_inside_a_long_row_no_longer_blocks_claims(verifier, sources):
     source = sources[0]
-    source.document = "name: Assistent\ndescription: Das Sprachmodell rechnet nie."
-    assert verifier.verify_response("Das Sprachmodell rechnet [1].", [source]).is_verified
+    source.document = "name: Assistent\ndescription: Das Sprachmodell rechnet nie. Ein Dienst liefert die Zahlen."
+    assert verifier.verify_response("Ein Dienst liefert die Zahlen [1].", [source]).is_verified
+    # The rule that lets this pass also let the opposite of the row pass.
+    assert not verifier.verify_response("Das Sprachmodell rechnet [1].", [source]).is_verified
 
 
 def test_a_negated_claim_still_needs_negated_evidence(verifier, sources):
@@ -111,16 +124,14 @@ def test_a_negated_claim_still_needs_negated_evidence(verifier, sources):
 
 def test_invented_entity_is_rejected_even_with_a_loaded_corpus(verifier, sources, monkeypatch):
     """The corpus vocabulary must not become a hole in the entity check."""
-    monkeypatch.setattr(verifier_service, "cached_corpus_terms",
-                        lambda: (frozenset({"python", "projekt"}), "python projekt"))
+    monkeypatch.setattr(verifier_service, "cached_corpus_vocabulary", lambda: frozenset({"python", "projekt"}))
     assert not verifier.verify_response("Luca arbeitet bei Google [1].", sources).is_verified
 
 
 @pytest.fixture
 def loaded_corpus(monkeypatch):
     """A corpus that names Microsoft somewhere other than the cited row."""
-    monkeypatch.setattr(verifier_service, "cached_corpus_terms",
-                        lambda: (frozenset({"python", "microsoft"}), "python microsoft"))
+    monkeypatch.setattr(verifier_service, "cached_corpus_vocabulary", lambda: frozenset({"python", "microsoft"}))
     monkeypatch.setattr(verifier_service, "cached_corpus_entities",
                         lambda: frozenset({"python", "microsoft"}))
 
@@ -146,6 +157,163 @@ def test_only_cited_evidence_is_compared(verifier, sources):
     assert not verifier.verify_response("Luca nutzt Python [2].", sources).is_verified
 
 
+def compared_with(verifier, document, claim, table="projects", language="de"):
+    """The passages of a row that a claim is compared with, and what of the claim."""
+    source = SearchResult(1, table, "", "", "row", table, "row", 0.8, {})
+    source.document = document
+    verifier.verify_statements([statement(claim, 1)], [source], language=language)
+    if not verifier.embedding_service.embed_documents.called:
+        return [], ""
+    [query] = verifier.embedding_service.generate_embeddings.call_args.args[0]
+    return verifier.embedding_service.embed_documents.call_args.args[0], query
+
+
+PAXI = ("name: Paxi\ndescription: Eine App für die Vorsorge. Sie entstand am BaselHack in drei Tagen. "
+        "Das Sprachmodell rechnet nie.\nstart_date: 2026-10-30\nend_date: 2026-11-01\n"
+        "technologies: Angular; NestJS\nteam_size: 5")
+
+
+def test_a_claim_is_compared_with_single_statements_of_the_row(verifier):
+    """Against the whole row even a literal quote scored below the threshold."""
+    passages, _ = compared_with(verifier, PAXI, "Paxi entstand am BaselHack.")
+    assert "Sie entstand am BaselHack in drei Tagen" in passages
+    assert PAXI not in passages
+
+
+@pytest.mark.parametrize("claim,expected", [
+    # Says nothing beyond the name, so the name is evidence enough.
+    ("Luca hat Paxi entwickelt.", True),
+    # "Paxi" is no evidence for a claim about Paxi.
+    ("Paxi hat viele Vereine überzeugt.", False),
+    ("Paxi ist Lucas Arbeitgeber.", False),
+])
+def test_a_project_name_only_supports_the_name(verifier, claim, expected, monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    passages, _ = compared_with(verifier, PAXI, claim)
+    assert ("Paxi" in passages) is expected
+
+
+def test_names_every_passage_shares_are_left_out_of_the_comparison(verifier, monkeypatch):
+    """With them in it, a false sentence about Paxi is as close as a true one."""
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca", "lucas"}))
+    _, query = compared_with(verifier, PAXI, "Lucas App Paxi ist für die Vorsorge.")
+    assert query == "App ist für die Vorsorge"
+
+
+def test_a_claim_with_a_figure_needs_a_passage_with_that_figure(verifier):
+    passages, _ = compared_with(verifier, PAXI, "Paxi entstand mit 5 Personen.")
+    assert passages == ["team size: 5", "Projekt im Team, 5 Personen"]
+
+
+def test_dates_and_counts_are_no_evidence_for_a_claim_without_a_figure(verifier):
+    passages, _ = compared_with(verifier, PAXI, "Paxi ist eine App für die Vorsorge.")
+    assert not any(character.isdigit() for passage in passages for character in passage)
+
+
+def test_only_the_named_technologies_are_compared(verifier):
+    passages, _ = compared_with(verifier, PAXI, "Paxi nutzt Angular.")
+    assert "Angular" in passages and not any("NestJS" in passage for passage in passages)
+
+
+def test_a_negative_passage_supports_only_a_negative_claim(verifier):
+    passages, _ = compared_with(verifier, PAXI, "Das Sprachmodell rechnet nie.")
+    assert passages == ["Das Sprachmodell rechnet nie"]
+    passages, _ = compared_with(verifier, PAXI, "Paxi ist eine App mit Sprachmodell.")
+    assert passages and "Das Sprachmodell rechnet nie" not in passages
+
+
+SKILL = "name: Python\nskill_level: Expert\ncategory: Language\ndescription: Einsatz in der Analyse."
+
+
+@pytest.mark.parametrize("claim,document,table,expected", [
+    ("Luca beherrscht Python auf Expertenniveau.", SKILL, "skills", "skill level: Expert"),
+    ("Luca unterrichtet Python.", SKILL, "skills", None),
+    ("Das Projekt ist noch nicht abgeschlossen.", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", "projects",
+     "läuft noch"),
+    ("Das Projekt gewann einen Preis.", "name: X\nstart_date: 2026-01-01\nend_date: läuft noch", "projects", None),
+    ("Nein, das Zertifikat ist abgelaufen.", "name: ITIL\nexpiration_date: 2026-03-03 (abgelaufen)", "certificates",
+     "expiration date: 2026-03-03 (abgelaufen)"),
+    ("Das Projekt war eine Einzelarbeit.", "name: X\nteam_size: 1", "projects", "Einzelarbeit, allein umgesetzt"),
+    ("Luca arbeitete als Einziger daran.", "name: X\nteam_size: 1", "projects", "Einzelarbeit, allein umgesetzt"),
+])
+def test_a_level_a_state_and_working_alone_support_only_claims_about_them(verifier, claim, document, table, expected,
+                                                                          monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    passages, _ = compared_with(verifier, document, claim, table)
+    if expected:
+        assert expected in passages
+    else:
+        assert not {"skill level: Expert", "läuft noch"} & set(passages)
+
+
+@pytest.mark.parametrize("claim,expected", [
+    ("Luca nutzt Python seit 3 Jahren.", "nutzt seit 3 Jahren"),
+    ("Luca ist Expert in Python.", "ist Expert in"),
+    ("Luca nutzt Python.", "nutzt Python"),
+])
+def test_the_name_stays_only_where_it_is_the_evidence(verifier, claim, expected, monkeypatch):
+    """"years of experience: 3.0" does not repeat the name, so the claim must not either."""
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    passages, query = compared_with(verifier, SKILL + "\nyears_of_experience: 3.0", claim, "skills")
+    assert query == expected
+    assert ("Python" in passages) is (expected == "nutzt Python")
+
+
+def test_the_nicht_of_noch_nicht_abgeschlossen_denies_nothing_else(verifier):
+    document = "name: X\nstart_date: 2023-06-06\nend_date: läuft noch"
+    passages, _ = compared_with(verifier, document, "Das Projekt läuft seit Juni 2023 und ist noch nicht beendet.")
+    assert passages == ["start date: 2023-06-06"]
+
+
+def test_a_passage_with_ohne_still_supports_a_positive_claim(verifier):
+    """"mit NumPy, ohne Frameworks" says that NumPy was used."""
+    document = "name: MLP\ndescription: Netz mit NumPy, ohne Frameworks."
+    passages, _ = compared_with(verifier, document, "Das Netz wurde mit NumPy gebaut.")
+    assert "Netz mit NumPy, ohne Frameworks" in passages
+    passages, _ = compared_with(verifier, document.replace("ohne Frameworks", "nicht mit Frameworks"),
+                                "Das Netz wurde mit NumPy gebaut.")
+    assert not any("nicht" in passage for passage in passages)
+
+
+def test_every_statement_is_judged_on_its_own(verifier, sources):
+    result = verifier.verify_statements([
+        statement("Luca nutzt Python.", 1), statement("Luca nutzt Google.", 1), statement("Luca nutzt React.", 2),
+    ], sources)
+    assert [detail["is_verified"] for detail in result.details] == [True, False, True]
+    assert result.details[1]["reason"] == "name"
+    assert not result.is_verified
+
+
+def test_only_the_rows_that_support_a_statement_remain_its_sources(verifier, sources):
+    result = verifier.verify_statements([statement("Luca nutzt React.", 1, 2)], sources)
+    assert result.is_verified and result.details[0]["sources"] == [2]
+
+
+def test_two_rows_cannot_support_one_sentence_together(verifier, sources):
+    """"PyTorch at Paxi" would pass that way: one row has the tool, one the project."""
+    result = verifier.verify_statements([statement("Luca nutzt Python und React.", 1, 2)], sources)
+    assert not result.is_verified
+
+
+def test_a_statement_with_an_unsupported_second_sentence_fails_as_a_whole(verifier, sources):
+    """Left alone, the "Er" of the next sentence would point to someone else."""
+    result = verifier.verify_statements([statement("Luca nutzt Python. Er ist Arzt.", 1)], sources)
+    assert not result.is_verified and result.details[0]["sources"] == []
+
+
+def test_a_claim_below_the_threshold_names_the_similarity_as_the_reason(verifier, sources):
+    verifier.embedding_service.generate_embeddings.side_effect = lambda texts: [np.array([0.0, 1.0]) for _ in texts]
+    detail = verifier.verify_statements([statement("Luca nutzt Python.", 1)], sources).details[0]
+    assert detail["reason"] == "similarity" and detail["similarity"] == 0.0
+
+
+def test_an_english_claim_is_checked_against_the_english_row(verifier, monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    document = "company: Novartis\nposition: Support Specialist\nend_date: ongoing\nduration: 4 years"
+    passages, _ = compared_with(verifier, document, "Luca has worked at Novartis for four years.", "work_experiences", "en")
+    assert passages == ["duration: 4 years", "Support Specialist, Novartis, 4 years"]
+
+
 @pytest.fixture
 def chatbot(sources):
     service = ChatbotService.__new__(ChatbotService)
@@ -154,10 +322,10 @@ def chatbot(sources):
     service.verifier = Mock()
     service._retrieve_documents = Mock(return_value=sources)
     service.generator.generate_response.return_value = {
-        "answer": "Luca arbeitet bei Google [1].", "sources": [],
+        "statements": [statement("Luca arbeitet bei Google.", 1)], "sources": [],
         "confidence": 0.9, "model": "test", "tokens_used": 20,
     }
-    service.verifier.verify_response.return_value = VerificationResult(False, 0.1, [])
+    service.verifier.verify_statements.return_value = checked([])
     return service
 
 
@@ -190,11 +358,11 @@ def test_excerpts_stay_readable_and_never_expose_field_labels(chatbot, sources):
 @pytest.mark.parametrize("failure", ["empty", "exception", "verifier_exception"])
 def test_incomplete_or_failed_generation_falls_back(chatbot, failure):
     if failure == "empty":
-        chatbot.generator.generate_response.return_value["answer"] = ""
+        chatbot.generator.generate_response.return_value["statements"] = []
     elif failure == "exception":
         chatbot.generator.generate_response.side_effect = TimeoutError()
     else:
-        chatbot.verifier.verify_response.side_effect = RuntimeError()
+        chatbot.verifier.verify_statements.side_effect = RuntimeError()
     result = chatbot.process_message("Welche Projekte?")
     assert "Google" not in result.answer
     assert result.outcome == "source_fallback"
@@ -212,9 +380,9 @@ def test_every_fallback_names_its_reason(chatbot, caplog, failure, reason):
     elif failure == "bug":
         chatbot.generator.generate_response.side_effect = KeyError("answer")
     elif failure == "empty":
-        chatbot.generator.generate_response.return_value["answer"] = ""
+        chatbot.generator.generate_response.return_value["statements"] = []
     elif failure == "verifier_exception":
-        chatbot.verifier.verify_response.side_effect = RuntimeError()
+        chatbot.verifier.verify_statements.side_effect = RuntimeError()
     with caplog.at_level(logging.INFO):
         result = chatbot.process_message("Welche Projekte?")
     assert result.outcome == "source_fallback"
@@ -223,7 +391,7 @@ def test_every_fallback_names_its_reason(chatbot, caplog, failure, reason):
 
 
 def test_an_answer_carries_no_fallback_reason(chatbot):
-    chatbot.verifier.verify_response.return_value = VerificationResult(True, 0.8, [])
+    chatbot.verifier.verify_statements.return_value = checked([1])
     assert "fallback_reason" not in chatbot.process_message("Welche Projekte?").metadata
 
 
@@ -267,12 +435,12 @@ def test_a_rejected_answer_without_excerpts_stays_distinguishable(chatbot, sourc
 
 
 def test_a_question_the_documents_do_not_answer_is_reported_as_such(chatbot):
-    chatbot.generator.generate_response.return_value.update(found=False, answer="")
+    chatbot.generator.generate_response.return_value.update(found=False, statements=[])
     result = chatbot.process_message("Hat Luca Kubernetes eingesetzt?")
     assert result.outcome == "no_information"
     assert "keine Information" in result.answer
     assert "fallback_reason" not in result.metadata
-    chatbot.verifier.verify_response.assert_not_called()
+    chatbot.verifier.verify_statements.assert_not_called()
 
 
 def test_no_results_has_honest_outcome_and_timings(chatbot):
@@ -294,12 +462,83 @@ def test_no_arbitrary_recent_records_on_empty_search(sources):
 
 
 def test_success_preserves_only_cited_source_indices(chatbot):
-    chatbot.generator.generate_response.return_value["answer"] = "Luca nutzt React [2]."
-    chatbot.verifier.verify_response.return_value = VerificationResult(True, 0.8, [])
+    chatbot.generator.generate_response.return_value["statements"] = [statement("Luca nutzt React.", 1, 2)]
+    chatbot.verifier.verify_statements.return_value = checked([2])
     result = chatbot.process_message("Welche Technologien?")
     assert result.outcome == "answered"
+    assert result.answer == "Luca nutzt React [2]."
     assert [s.index for s in result.sources] == [2]
     assert result.verification.is_verified
+
+
+def answer(chatbot, statements, supported_by, language="de"):
+    chatbot.generator.generate_response.return_value["statements"] = statements
+    chatbot.verifier.verify_statements.return_value = checked(*supported_by)
+    return chatbot.process_message("Welche Technologien?", language=language)
+
+
+def test_an_unsupported_addition_is_left_out_instead_of_the_whole_answer(chatbot):
+    result = answer(chatbot, [statement("Luca nutzt Python.", 1), statement("Luca arbeitet bei Google.", 1),
+                              statement("Luca nutzt React.", 2)], [[1], [], [2]])
+    assert result.outcome == "answered"
+    assert result.answer == "Luca nutzt Python [1]. Luca nutzt React [2]."
+    assert [s.index for s in result.sources] == [1, 2]
+    assert result.metadata["statements_dropped"] == 1
+    # The confidence is that of what the visitor reads.
+    assert result.confidence == 0.8
+
+
+def test_an_answer_without_its_first_statement_is_no_answer(chatbot):
+    """The first statement answers the question, the others only add to it."""
+    result = answer(chatbot, [statement("Luca arbeitet bei Google.", 1), statement("Luca nutzt React.", 2)], [[], [2]])
+    assert result.outcome == "source_fallback"
+    assert result.metadata["fallback_reason"] == "rejected"
+    assert "Google" not in result.answer
+
+
+@pytest.mark.parametrize("statements,expected", [
+    ([("Luca nutzt Python.", 1), ("Luca nutzt React", 2)], "Luca nutzt Python [1]. Luca nutzt React [2]."),
+    ([("Luca nutzt Python.", 1, 2)], "Luca nutzt Python [1][2]."),
+    ([("Luca studiert seit 2024. Er programmiert viel.", 1)], "Luca studiert seit 2024. Er programmiert viel [1]."),
+    # The period of an abbreviation belongs to the word, the one after a grade does not.
+    ([("Das Modell folgt dem Paper von Ho et al.", 1)], "Das Modell folgt dem Paper von Ho et al. [1]."),
+    ([("Luca erreichte die Note 6.", 1)], "Luca erreichte die Note 6 [1]."),
+])
+def test_statements_are_shown_with_their_sources(chatbot, statements, expected):
+    result = answer(chatbot, [statement(*each) for each in statements], [list(numbers) for _, *numbers in statements])
+    assert result.answer == expected
+
+
+def test_a_longer_enumeration_is_shown_as_a_list(chatbot):
+    result = answer(chatbot, [statement(f"Luca nutzt Werkzeug {letter}.", 1) for letter in "ABCDE"],
+                    [[1], [1], [], [1], [1]])
+    assert result.answer.split("\n") == [f"• Luca nutzt Werkzeug {letter} [1]." for letter in "ABDE"]
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_the_search_is_told_the_language_of_the_question(chatbot, sources, language):
+    del chatbot._retrieve_documents
+    chatbot.retriever.search.return_value = sources
+    chatbot.verifier.verify_statements.return_value = checked([1])
+    chatbot.process_message("Which projects?", language=language)
+    assert chatbot.retriever.search.call_args.kwargs["language"] == language
+
+
+def test_an_english_excerpt_is_not_announced_as_german(chatbot, sources):
+    """The rows are translated before they are quoted, and cut by English rules."""
+    sources[0].content = "He used tools, e.g. Python and SQL. He also cooked."
+    chatbot.generator.generate_response.side_effect = GenerationError("invalid_answer")
+    result = chatbot.process_message("Which tools?", language="en")
+    assert "German" not in result.answer
+    assert "He used tools, e.g. Python and SQL. [1]" in result.answer
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_each_language_is_checked_with_its_own_threshold(chatbot, language):
+    result = answer(chatbot, [statement("Luca nutzt React.", 2)], [[2]], language)
+    expected = settings.VERIFICATION_THRESHOLD_EN if language == "en" else settings.VERIFICATION_THRESHOLD
+    assert chatbot.verifier.verify_statements.call_args.kwargs == {"threshold": expected, "language": language}
+    assert result.verification.threshold == expected
 
 
 @pytest.fixture
