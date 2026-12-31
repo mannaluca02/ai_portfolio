@@ -37,8 +37,8 @@ STOPWORDS = frozenset(_STOPWORD_TEXT.split())
 # Fields that name real things. Deliberately narrower than DOCUMENT_FIELDS:
 # descriptions are prose and would flood this with ordinary German.
 ENTITY_FIELDS = {
-    "work_experiences": ("company", "location", "technologies"),
-    "projects": ("name", "technologies", "client_company"),
+    "work_experiences": ("company", "position", "location", "technologies"),
+    "projects": ("name", "technologies", "client_company", "your_role"),
     "skills": ("name",),
     "certificates": ("name", "issuing_organization"),
     "education": ("institution", "location"),
@@ -53,7 +53,6 @@ MIN_NAME_LENGTH = 3
 
 _subject_names: frozenset[str] | None = None
 _corpus_vocabulary: frozenset[str] | None = None
-_corpus_blob: str = ""
 _corpus_entities: frozenset[str] | None = None
 
 
@@ -100,7 +99,7 @@ def corpus_vocabulary(db) -> frozenset[str]:
     "Sprache") and must not be treated as an invented entity. Cached after the
     first success, failures are reported and not cached.
     """
-    global _corpus_vocabulary, _corpus_blob
+    global _corpus_vocabulary
     if _corpus_vocabulary is not None:
         return _corpus_vocabulary
     if db is None:
@@ -116,13 +115,12 @@ def corpus_vocabulary(db) -> frozenset[str]:
         logger.warning("Corpus vocabulary unavailable; entity checks stay strict", exc_info=True)
         return frozenset()
     _corpus_vocabulary = frozenset(tokens)
-    _corpus_blob = " ".join(sorted(tokens))
     return _corpus_vocabulary
 
 
-def cached_corpus_terms() -> tuple[frozenset[str], str]:
-    """Vocabulary and a joined blob for compound matching, without a DB read."""
-    return _corpus_vocabulary or frozenset(), _corpus_blob
+def cached_corpus_vocabulary() -> frozenset[str]:
+    """Vocabulary already loaded, without triggering a database read."""
+    return _corpus_vocabulary or frozenset()
 
 
 def corpus_entities(db) -> frozenset[str]:
@@ -164,10 +162,9 @@ def cached_corpus_entities() -> frozenset[str]:
 
 def reset_subject_names() -> None:
     """Drop the caches; used by tests and by any future corpus reload."""
-    global _subject_names, _corpus_vocabulary, _corpus_blob, _corpus_entities
+    global _subject_names, _corpus_vocabulary, _corpus_entities
     _subject_names = None
     _corpus_vocabulary = None
-    _corpus_blob = ""
     _corpus_entities = None
 
 

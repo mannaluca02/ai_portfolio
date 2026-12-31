@@ -31,6 +31,10 @@ def reply(*statements, found=True, status="completed"):
             {"text": text, "sources": sources} for text, sources in statements]))
 
 
+def statements(result):
+    return [(statement.text, statement.sources) for statement in result["statements"]]
+
+
 def malformed():
     """What the SDK raises when the model returns something that is not the schema."""
     with pytest.raises(ValidationError) as error:
@@ -109,7 +113,7 @@ def test_the_installed_sdk_builds_and_parses_this_request(monkeypatch):
     http = httpx.Client(transport=httpx.MockTransport(openai_server))
     monkeypatch.setattr(generator_service, "OpenAI", lambda **options: openai.OpenAI(http_client=http, **options))
     result = generator_service.GeneratorService().generate_response('Python?', [source()])
-    assert result['answer'] == "Luca nutzt Python [1]." and result['tokens_used'] == 930
+    assert statements(result) == [("Luca nutzt Python.", [1])] and result['tokens_used'] == 930
     assert sent['path'] == '/v1/responses'
     assert sent['reasoning'] == {'effort': 'none'} and sent['store'] is False
     schema = sent['text']['format']
@@ -134,43 +138,28 @@ def test_temperature_is_dropped_once_the_model_reasons(client, generator, monkey
     assert 'temperature' not in client.responses.parse.call_args.kwargs
 
 
-@pytest.mark.parametrize("statements,expected", [
-    ([("Luca nutzt Python.", [1]), ("Luca nutzt React", [2])],
-     "Luca nutzt Python [1]. Luca nutzt React [2]."),
-    ([("Luca nutzt Python.", [1, 2, 1])], "Luca nutzt Python [1][2]."),
-    # Two sentences in one statement: the check needs a citation on both.
-    ([("Luca studiert seit 2024. Er programmiert viel.", [1])],
-     "Luca studiert seit 2024 [1]. Er programmiert viel [1]."),
-    # An abbreviation and an ordinal do not end a sentence.
-    ([("Luca erreichte den 9. Platz, z.B. im Ranking.", [1])],
-     "Luca erreichte den 9. Platz, z.B. im Ranking [1]."),
-    ([("Luca hat einen B.Sc. in Informatik.", [1])], "Luca hat einen B.Sc. in Informatik [1]."),
+@pytest.mark.parametrize("given,expected", [
+    (("Luca nutzt Python.", [1, 2, 1]), ("Luca nutzt Python.", [1, 2])),
     # Numbers the model writes into the text are not citations it was asked for.
-    ([("Luca nutzt Python [7].", [1])], "Luca nutzt Python [1]."),
-    ([("Luca nutzt\nPython.", [1])], "Luca nutzt Python [1]."),
+    (("Luca nutzt Python [7].", [1]), ("Luca nutzt Python.", [1])),
+    (("• Luca nutzt\nPython.", [1]), ("Luca nutzt Python.", [1])),
 ])
-def test_statements_become_cited_sentences(client, generator, statements, expected):
-    client.responses.parse.return_value = reply(*statements)
-    assert generator.generate_response('?', [source(), source(2, "React")])['answer'] == expected
-
-
-def test_a_longer_enumeration_is_shown_as_a_list(client, generator):
-    client.responses.parse.return_value = reply(*[(f"Luca nutzt Werkzeug {letter}.", [1]) for letter in "ABCD"])
-    answer = generator.generate_response('?', [source()])['answer']
-    assert answer.split("\n") == [f"• Luca nutzt Werkzeug {letter} [1]." for letter in "ABCD"]
+def test_statements_are_tidied_up(client, generator, given, expected):
+    client.responses.parse.return_value = reply(given)
+    assert statements(generator.generate_response('?', [source(), source(2, "React")])) == [expected]
 
 
 def test_statements_without_a_usable_source_are_left_out(client, generator):
     client.responses.parse.return_value = reply(
         ("Luca nutzt Python.", [1]), ("Luca ist Arzt.", [9]), ("Luca ist reich.", []), ("  ", [1]))
-    assert generator.generate_response('?', [source()])['answer'] == "Luca nutzt Python [1]."
+    assert statements(generator.generate_response('?', [source()])) == [("Luca nutzt Python.", [1])]
 
 
 def test_not_found_is_an_answer_of_its_own(client, generator):
     client.responses.parse.return_value = reply(("Luca kann das nicht.", [1]), found=False)
     result = generator.generate_response('COBOL?', [source()])
     assert result['found'] is False
-    assert result['answer'] == ""
+    assert result['statements'] == []
     assert client.responses.parse.call_count == 1
 
 
@@ -196,7 +185,7 @@ def test_no_evidence_never_reaches_the_model(client, generator):
         "failed", "html"])
 def test_a_passing_failure_is_asked_again_once(client, generator, first):
     client.responses.parse.side_effect = [first, reply(("Luca nutzt Python.", [1]))]
-    assert generator.generate_response('?', [source()])['answer'] == "Luca nutzt Python [1]."
+    assert statements(generator.generate_response('?', [source()])) == [("Luca nutzt Python.", [1])]
     assert client.responses.parse.call_count == 2
 
 
@@ -294,6 +283,13 @@ def test_prompt_asks_for_one_fact_per_statement(language):
     assert "found" in prompt and "statements" in prompt and "sources" in prompt
     # The old example cited two rows in one sentence, which the check always rejects.
     assert "[1] und" not in prompt and "[1] and" not in prompt
+
+
+@pytest.mark.parametrize("language,rule", [("de", "Teamprojekten"), ("en", "team projects")])
+def test_prompt_credits_the_owner_only_with_his_own_part(language, rule):
+    """No word rule catches "Luca built the backend" where a teammate did."""
+    generator = generator_service.GeneratorService.__new__(generator_service.GeneratorService)
+    assert rule in generator._build_system_prompt(language)
 
 
 def test_english_personal_answers_identify_the_owner_without_inventing_age():

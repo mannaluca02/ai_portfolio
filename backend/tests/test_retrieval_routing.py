@@ -1,3 +1,4 @@
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -75,6 +76,67 @@ def test_retriever_ignores_legacy_intent_exclusions(retriever):
 def test_explicit_table_filter_is_still_respected(retriever):
     retriever.search("Python?", tables=["skills"], use_mmr=False)
     assert [call.args[0] for call in retriever._search_table.call_args_list] == ["skills"]
+
+
+class Row(SimpleNamespace):
+    """A result row as SQLAlchemy returns it: attributes, and a mapping of all columns."""
+    @property
+    def _mapping(self):
+        return vars(self)
+
+
+def job_search(translations):
+    """A retriever whose database holds one job and these translations of it."""
+    row = Row(id=7, slug="job", section="experience", anchor="job", similarity=0.8, embedding=None,
+              company="Novartis Pharma AG", position="IT-Supporter", location="Basel", employment_type="Vollzeit",
+              start_date=date(2020, 8, 10), end_date=date(2024, 8, 9), technologies=["ServiceNow"],
+              description="Lehrstelle als Betriebsinformatiker.", responsibilities=["Benutzer unterstützen"])
+    service = RetrieverService.__new__(RetrieverService)
+    service.db = Mock()
+    service.db.execute.return_value.fetchall.return_value = [row]
+    service.db.execute.return_value.mappings.return_value.all.return_value = translations
+    return service
+
+
+def test_an_english_question_gets_the_translated_row_as_evidence():
+    """The model translated German rows itself, and the verifier compared its
+    English sentences with German text. The site already has the translation."""
+    service = job_search([{"source_id": 7, "field": "position", "value": "IT Support Specialist"},
+                          {"source_id": 7, "field": "description", "value": "Apprenticeship in operational IT."}])
+    result = service._search_table("work_experiences", "[1,0]", 5, 0.2, service._format_work_experience, None, "en")[0]
+    evidence = result.evidence_text()
+    assert "position: IT Support Specialist" in evidence and "Apprenticeship in operational IT." in evidence
+    assert "duration: 4 years" in evidence and "end_date: 2024-08-09 (ended)" in evidence
+    assert "technologies: ServiceNow" in evidence
+    # What has no translation stays readable instead of disappearing.
+    assert "responsibilities: Benutzer unterstützen" in evidence
+    # Shown to the visitor as an excerpt.
+    assert result.title == "IT Support Specialist, Novartis Pharma AG"
+    assert result.content == "Apprenticeship in operational IT."
+
+
+def test_a_failing_translation_leaves_the_german_row():
+    """One missing table emptied every search in English, as if nothing were known."""
+    service = job_search([])
+    service.db.execute.return_value.mappings.side_effect = RuntimeError("no such table")
+    result = service._search_table("work_experiences", "[1,0]", 5, 0.2, service._format_work_experience, None, "en")[0]
+    assert result.title == "IT-Supporter, Novartis Pharma AG"
+    # Postgres refuses every further statement of a transaction after an error.
+    service.db.rollback.assert_called_once()
+
+
+def test_a_german_question_never_reads_the_translations():
+    service = job_search([{"source_id": 7, "field": "position", "value": "IT Support Specialist"}])
+    result = service._search_table("work_experiences", "[1,0]", 5, 0.2, service._format_work_experience, None)[0]
+    assert service.db.execute.call_count == 1
+    assert "position: IT-Supporter" in result.evidence_text() and "duration: 4 Jahre" in result.evidence_text()
+    assert result.title == "IT-Supporter, Novartis Pharma AG"
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_every_table_is_searched_in_the_language_of_the_question(retriever, language):
+    retriever.search("Python?", use_mmr=False, language=language)
+    assert {call.args[-1] for call in retriever._search_table.call_args_list} == {language}
 
 
 def test_ranking_boost_never_changes_raw_similarity(retriever):

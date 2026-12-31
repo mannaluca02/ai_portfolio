@@ -31,12 +31,14 @@ This is a full-stack application with:
   - `embedding_service.py`: Generates embeddings using bge-m3 model
   - `retriever_service.py`: Semantic search via pgvector
   - `generator_service.py`: LLM response generation with strict source citation
-  - `verifier_service.py`: Anti-hallucination verification
+  - `verifier_service.py`: Checks every statement against the rows it cites
+  - `claim_rules.py`: Word and number rules of that check, without embeddings
   - `chatbot_service.py`: Orchestrates the RAG pipeline
-  - `document_service.py`: Canonical row text for embeddings, evidence and excerpts
+  - `document_service.py`: Canonical row text for embeddings and evidence, and its single passages
+  - `translation_service.py`: English texts for the site and the chatbot's evidence
   - `query_service.py`: Strips the owner's name from the search text; corpus vocabulary
   - `intent_service.py`: Ranking hints only, never an evidence allowlist
-  - `sentence_service.py`: German sentence boundaries, shared by verifier and excerpts
+  - `sentence_service.py`: Sentence boundaries (de, en), shared by verifier and excerpts
 - **Models** (`app/models/`): SQLAlchemy ORM models for all portfolio data
 - **Middleware** (`app/middleware/`): Rate limiting and CORS
 - **Database** (`app/database/`): Connection management and session handling
@@ -62,9 +64,11 @@ The chatbot supports two modes:
 2. **Natural Mode** (intelligent, uses OpenAI):
   - Query → Embedding → pgvector search → LLM generation with source citations → Semantic verification → Response with clickable links
   - ~2.8-3.2s response time
-  - The LLM returns statements with their source numbers; `generator_service.py`
-    writes the [1], [2], [3] citations, so no sentence can lack one
+  - The LLM returns statements with their source numbers; `chatbot_service.py`
+    writes the [1], [2], [3] citations of the verified ones, so none can lack one
   - Responses are verified against source material to prevent hallucinations
+  - English questions are searched on the German embeddings, but the evidence is
+    the translated row (`content_translations`), for the model and the verifier
 
 ## Database
 
@@ -229,18 +233,29 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 ## Anti-Hallucination Strategy
 
 1. **Source Citation Requirement**: LLM must name the source of every statement
-2. **Semantic Verification**: Compare LLM response embeddings against source embeddings
-3. **Confidence Threshold**: 55% similarity, per sentence, and the weakest
-  sentence decides. Calibrated with `backend/scripts/calibrate_verifier.py`;
-  0.60 rejected half of the true claims.
-4. **Fallback**: On verification failure, show at most two portfolio excerpts,
+2. **Word and number rules** (`claim_rules.py`): a cited row must not contradict
+  the statement. Figures, names, skill levels, "finished" versus "ongoing" and
+  negations are compared as text, because embeddings hardly see them.
+3. **Semantic Verification**: the statement is compared with the single passages
+  of the row it cites, not with the whole row, and the closest passage decides.
+  Thresholds: 0.55 for German, 0.60 for English (measured, see `config.py` and
+  `backend/scripts/calibrate_verifier.py`).
+4. **Partial answers**: an unsupported statement is left out. If the first one
+  fails, which answers the question, there is no answer but the fallback.
+5. **Fallback**: On verification failure, show at most two portfolio excerpts,
   each shortened to its first sentence and introduced as unverified. The gate
   is calibrated with `backend/scripts/calibrate_excerpts.py`. Every fallback
   records why in the log and in `metadata.fallback_reason`; when OpenAI is
   unreachable, the visitor is told so instead.
-5. **Derived values are computed, never stored**: the age comes from
+6. **Derived values are computed, never stored**: the age comes from
   `contact_info.birth_date` at request time, and the date itself is kept out of
-  the evidence the model sees (`document_service.DERIVED_FIELDS`).
+  the evidence the model sees (`document_service.DERIVED_FIELDS`). The length of
+  a job and whether an entry is over or has expired are computed the same way.
+
+This is a check, not a proof. Of sentences written to be plausible but false it
+still accepts about one in eight, mostly swapped roles or opposites that use the
+words of the row. A new rule needs a test with a true sentence next to the false
+one, because a rule that rejects both looks just as effective.
 
 Thresholds are measurements against the live corpus with the current embedding
 model. Changing the embedding model invalidates both and requires re-running

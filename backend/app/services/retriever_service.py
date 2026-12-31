@@ -4,6 +4,8 @@ Performs semantic search across portfolio data using embeddings
 """
 
 import logging
+from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -27,6 +29,7 @@ from app.services.query_service import (
     normalize_query,
     subject_names,
 )
+from app.services.translation_service import Language, overlay_translations
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,7 @@ class RetrieverService:
         tables: list[str] | None = None,
         use_mmr: bool = True,
         intent: QueryIntent | None = None,
+        language: Language = "de",
     ) -> list[SearchResult]:
         """
         Perform semantic search across all tables with intent-based routing
@@ -122,6 +126,8 @@ class RetrieverService:
             tables: Optional list of table names to search (overrides intent)
             use_mmr: Apply MMR diversification (default: True)
             intent: Optional pre-detected query intent
+            language: Language of the returned rows. The search itself always
+                uses the German embeddings, bge-m3 is multilingual.
 
         Returns:
             List[SearchResult]: Sorted list of search results
@@ -172,6 +178,7 @@ class RetrieverService:
                     similarity_threshold,
                     all_tables[table_name],
                     query_embedding,
+                    language,
                 )
 
                 # Apply boost factor to similarity scores
@@ -215,6 +222,7 @@ class RetrieverService:
         threshold: float,
         formatter,
         query_embedding: np.ndarray,
+        language: Language = "de",
     ) -> list[SearchResult]:
         """Search a single table using pgvector"""
         try:
@@ -240,11 +248,11 @@ class RetrieverService:
             rows = result.fetchall()
             results = []
 
-            for row in rows:
+            for row in rows if language == "de" else self._translated(table_name, rows, language):
                 search_result = formatter(row, table_name)
                 # Evidence for the model and the verifier only. `content` stays the
                 # human-readable field, because it is shown verbatim to visitors.
-                search_result.document = document_from_record(table_name, row)
+                search_result.document = document_from_record(table_name, row, language=language)
                 results.append(search_result)
 
             logger.info(f"Found {len(results)} results in {table_name}")
@@ -253,6 +261,22 @@ class RetrieverService:
         except Exception:
             logger.exception("Failed to search %s", table_name)
             return []
+
+    def _translated(self, table_name: str, rows: Sequence[Any], language: Language) -> Sequence[Any]:
+        """The rows with the translations the site shows.
+
+        Without them the model had to translate, and its sentences were compared
+        with German text. That is still better than no row at all, so the German
+        ones stay if the translations cannot be read.
+        """
+        try:
+            return [SimpleNamespace(**row) for row in overlay_translations(
+                self.db, table_name, [dict(row._mapping) for row in rows], language)]
+        except Exception:
+            logger.exception("Failed to translate %s", table_name)
+            # Postgres refuses every further statement until then.
+            self.db.rollback()
+            return rows
 
     def _apply_mmr(
         self,
@@ -365,7 +389,7 @@ class RetrieverService:
         return SearchResult(
             id=row.id,
             table=table_name,
-            title=f"{row.position} bei {row.company}",
+            title=f"{row.position}, {row.company}",
             content=row.description,
             slug=row.slug,
             section=row.section,

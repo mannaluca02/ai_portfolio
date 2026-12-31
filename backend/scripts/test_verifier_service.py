@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from app.database import get_db_session
 from app.services.retriever_service import RetrieverService
-from app.services.generator_service import get_generator_service
+from app.services.generator_service import Statement, get_generator_service
 from app.services.verifier_service import get_verifier_service
 import logging
 
@@ -38,9 +38,10 @@ def test_verifier_service():
         generated = generator.generate_response(query, search_results)
 
         logger.info(f"\nGenerated Response:")
-        logger.info(f"{generated['answer']}\n")
+        for statement in generated["statements"]:
+            logger.info(f"{statement.text} {statement.sources}")
 
-        verification = verifier.verify_response(generated['answer'], search_results)
+        verification = verifier.verify_statements(generated["statements"], search_results)
 
         logger.info(f"{'='*80}")
         logger.info(f"VERIFICATION RESULT:")
@@ -53,19 +54,23 @@ def test_verifier_service():
             status = "✅" if detail["is_verified"] else "❌"
             logger.info(f"{status} Sentence {i}: {detail['sentence'][:60]}...")
             logger.info(f"   Similarity: {detail['similarity']:.2%}")
-            logger.info(f"   Best match: {detail['best_match']['title']}")
+            logger.info(f"   Sources: {detail['sources']} {detail['reason']}")
             logger.info("")
 
         # Test 3: Verify a hallucinated response (should fail)
         logger.info("\nTest 3: Verifying a HALLUCINATED response (should fail)...")
 
         # Create fake hallucinated response
-        hallucinated_response = "Luca ist ein Experte in Quantenphysik und hat 20 Jahre Erfahrung mit Zeitreisen. Er hat auch ein Patent für ein Anti-Schwerkraft-Gerät."
+        hallucinated = [
+            Statement(text="Luca ist ein Experte in Quantenphysik und hat 20 Jahre Erfahrung mit Zeitreisen.", sources=[1]),
+            Statement(text="Luca hat auch ein Patent für ein Anti-Schwerkraft-Gerät.", sources=[1]),
+        ]
 
-        verification_bad = verifier.verify_response(hallucinated_response, search_results)
+        verification_bad = verifier.verify_statements(hallucinated, search_results)
 
         logger.info(f"\nHallucinated Response:")
-        logger.info(f"{hallucinated_response}\n")
+        for statement in hallucinated:
+            logger.info(f"{statement.text} {statement.sources}")
 
         logger.info(f"{'='*80}")
         logger.info(f"VERIFICATION RESULT:")
@@ -83,8 +88,8 @@ def test_verifier_service():
         # Test 4: Test with custom threshold
         logger.info("\nTest 4: Testing with custom threshold (0.8)...")
 
-        verification_strict = verifier.verify_with_threshold(
-            generated['answer'],
+        verification_strict = verifier.verify_statements(
+            generated["statements"],
             search_results,
             threshold=0.8
         )
@@ -96,14 +101,14 @@ def test_verifier_service():
         # Test 5: Test edge cases
         logger.info("\n\nTest 5: Testing edge cases...")
 
-        # Empty response
-        logger.info("  5a: Empty response...")
-        empty_result = verifier.verify_response("", search_results)
+        # No statements
+        logger.info("  5a: No statements...")
+        empty_result = verifier.verify_statements([], search_results)
         logger.info(f"     Result: {empty_result.is_verified} (confidence: {empty_result.confidence:.2%})")
 
         # No sources
         logger.info("  5b: No sources...")
-        no_sources_result = verifier.verify_response("Some response", [])
+        no_sources_result = verifier.verify_statements(generated["statements"], [])
         logger.info(f"     Result: {no_sources_result.is_verified} (confidence: {no_sources_result.confidence:.2%})")
 
         # Summary

@@ -29,6 +29,13 @@ ENGLISH_ABBREVIATIONS = frozenset({
 SPACED_ABBREVIATION = re.compile(r"(?<!\S)(?:[a-zäöü]|z\. ?[BT]|d\. ?R)\.$")
 
 
+def ends_with_abbreviation(text: str, language: str = "de") -> bool:
+    """True when the last period belongs to the word: "Ho et al.", "z. B."."""
+    words = text.split()
+    known = ENGLISH_ABBREVIATIONS if language == "en" else ABBREVIATIONS
+    return bool(words) and (words[-1].casefold() in known or bool(SPACED_ABBREVIATION.search(text.rstrip())))
+
+
 def continues_sentence(part: str, language: str = 'de') -> bool:
     """True when a trailing period is German punctuation, not a sentence end.
 
@@ -42,9 +49,7 @@ def continues_sentence(part: str, language: str = 'de') -> bool:
         return False
     if language == "de" and re.search(r"(?<![\d.])\d{1,2}\.$", stripped):
         return True
-    if SPACED_ABBREVIATION.search(stripped):
-        return True
-    return stripped.rsplit(maxsplit=1)[-1].casefold() in (ENGLISH_ABBREVIATIONS if language == "en" else ABBREVIATIONS)
+    return ends_with_abbreviation(stripped, language)
 
 
 def split_sentences(text: str, language: str = "de") -> list[str]:
@@ -64,7 +69,7 @@ def split_sentences(text: str, language: str = "de") -> list[str]:
     return sentences
 
 
-def first_sentence(text: str, *, max_chars: int = 180) -> str:
+def first_sentence(text: str, *, max_chars: int = 180, language: str = "de") -> str:
     """The opening sentence of a stored field, shortened at a word boundary.
 
     Portfolio rows contain whole paragraphs. Pasting one into a chat answer is
@@ -74,7 +79,7 @@ def first_sentence(text: str, *, max_chars: int = 180) -> str:
     """
     if max_chars < 1:
         raise ValueError("max_chars must be positive")
-    sentences = split_sentences(text or "")
+    sentences = split_sentences(text or "", language)
     if not sentences:
         return ""
     sentence = re.sub(r"\s+", " ", sentences[0]).strip()

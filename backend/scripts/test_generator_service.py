@@ -16,6 +16,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def format_statements(result):
+    return "\n".join(f"{statement.text} {statement.sources}" for statement in result["statements"])
+
+
 def test_generator_service():
     """Test generator service functionality"""
     db = get_db_session()
@@ -44,7 +48,7 @@ def test_generator_service():
         logger.info(f"\n{'='*80}")
         logger.info(f"FRAGE: {query}")
         logger.info(f"{'='*80}")
-        logger.info(f"\nANTWORT:\n{result['answer']}")
+        logger.info(f"\nAUSSAGEN:\n{format_statements(result)}")
         logger.info(f"\n{'='*80}")
         logger.info(f"METADATEN:")
         logger.info(f"  - Modus: {result['mode']}")
@@ -72,7 +76,7 @@ def test_generator_service():
         logger.info(f"\n{'='*80}")
         logger.info(f"FRAGE: {query2}")
         logger.info(f"{'='*80}")
-        logger.info(f"\nANTWORT:\n{result2['answer']}")
+        logger.info(f"\nAUSSAGEN:\n{format_statements(result2)}")
         logger.info(f"\n{'='*80}")
         logger.info(f"Confidence: {result2['confidence']:.2f} | Tokens: {result2['tokens_used']} | Quellen: {len(result2['sources'])}")
 
@@ -84,7 +88,7 @@ def test_generator_service():
         result3 = generator.generate_response(query3, search_results3)
 
         logger.info(f"\n✅ Response generated!")
-        logger.info(f"ANTWORT: {result3['answer']}")
+        logger.info(f"Gefunden: {result3['found']}, Aussagen: {len(result3['statements'])}")
         logger.info(f"Confidence: {result3['confidence']:.2f}")
 
         logger.info("\n\n✅ All generator service tests passed!")

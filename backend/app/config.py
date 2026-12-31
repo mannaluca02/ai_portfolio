@@ -52,19 +52,24 @@ class Settings(BaseSettings):
 
     # Verification
     SKIP_VERIFICATION: bool = False
-    # Calibrated on the live corpus (backend/scripts/calibrate_verifier.py),
-    # re-measured 2026-09-13 after re-embedding: 0.55 accepts all 8 supported
-    # German paraphrases, the weakest at 0.565, and rejects all 7 unsupported
-    # ones, the strongest at 0.485. 0.60 rejects three true claims. The lower
-    # bound keeps the check meaningful if this is ever tuned by hand.
+    # Measured on 2026-12-31 with sentences whose author did not know the rules,
+    # about 100 true and 100 plausible but false ones per language, each against
+    # the one row it cites:
+    #   German  0.55 accepts 86 % of the true and 15 % of the false ones,
+    #           0.60 accepts 80 % and 9 %
+    #   English 0.55 accepts 90 % and 18 %, 0.60 accepts 87 % and 11 %
+    # The rules in claim_rules stop most of the false ones. Beyond them a higher
+    # threshold mostly costs true sentences: what still passes swaps two roles or
+    # says the opposite, in the words of the row. The lower bound keeps the check
+    # meaningful if this is ever tuned by hand (scripts/calibrate_verifier.py).
     VERIFICATION_THRESHOLD: float = Field(default=0.55, ge=0.4, le=1.0)
+    VERIFICATION_THRESHOLD_EN: float = Field(default=0.60, ge=0.4, le=1.0)
 
-    # Application
     # Provisional English settings: retain the German values until measured.
-    VERIFICATION_THRESHOLD_EN: float = Field(default=0.55, ge=0.4, le=1.0)
     EXCERPT_FLOOR_EN: float = Field(default=0.40, ge=0.0, le=1.0)
     EXCERPT_GAP_EN: float = Field(default=0.03, ge=0.0, le=1.0)
 
+    # Application
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     LOG_LEVEL: str = "INFO"

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import document_service
-from app.services.document_service import document_from_record, document_text
+from app.services.document_service import Passage, document_from_record, document_passages, document_text
 from app.services.retriever_service import SearchResult
 
 
@@ -145,3 +145,103 @@ def test_a_spoken_language_carries_its_level_as_evidence():
     assert "name: Englisch" in text
     assert "level: B2 (Cambridge English: First)" in text
     assert "Niveau B2" in text
+
+
+TODAY = date(2026, 12, 31)
+
+
+def test_every_field_stays_on_one_line():
+    """A line break inside a field would read as the start of the next one."""
+    text = document_text("contact_info", {"full_name": "Test", "bio": "Erste Zeile.\nZweite  Zeile."})
+    assert text.split("\n") == ["full_name: Test", "bio: Erste Zeile. Zweite Zeile."]
+
+
+@pytest.mark.parametrize("language,ongoing,duration", [
+    ("de", "läuft noch", "2 Jahre und 3 Monate"), ("en", "ongoing", "2 years and 3 months"),
+])
+def test_an_open_entry_says_so_and_how_long_it_has_lasted(language, ongoing, duration):
+    """An empty end date is invisible to the model, and it must not subtract dates."""
+    row = {"degree": "BSc", "start_date": date(2024, 9, 9), "end_date": None}
+    lines = document_text("education", row, today=TODAY, language=language).split("\n")
+    assert f"end_date: {ongoing}" in lines and f"duration: {duration}" in lines
+
+
+@pytest.mark.parametrize("start,end,expected", [
+    (date(2020, 8, 10), date(2024, 8, 9), "4 Jahre"),       # the last day counts
+    (date(2025, 1, 1), date(2025, 12, 31), "1 Jahr"),
+    (date(2025, 3, 1), date(2025, 3, 31), "1 Monat"),
+    ("2025-03-01", "2026-04-30", "1 Jahr und 2 Monate"),
+])
+def test_the_duration_of_a_job_is_computed(start, end, expected):
+    text = document_text("work_experiences", {"company": "Test", "start_date": start, "end_date": end}, today=TODAY)
+    assert text.endswith(f"duration: {expected}")
+
+
+def test_a_duration_shorter_than_a_month_or_without_a_start_is_left_out():
+    short = {"company": "Test", "start_date": date(2025, 3, 1), "end_date": date(2025, 3, 5)}
+    assert "duration" not in document_text("work_experiences", short, today=TODAY)
+    unknown = document_text("work_experiences", {"company": "Test"}, today=TODAY)
+    assert unknown == "company: Test"
+
+
+@pytest.mark.parametrize("language,expired", [("de", "abgelaufen"), ("en", "expired")])
+def test_an_expired_certificate_is_marked(language, expired):
+    def line(day):
+        return document_text("certificates", {"name": "ITIL", "expiration_date": day}, today=TODAY, language=language)
+    assert line(date(2026, 3, 3)).endswith(f"expiration_date: 2026-03-03 ({expired})")
+    assert line(date(2027, 3, 3)).endswith("expiration_date: 2027-03-03")
+
+
+def test_the_english_age_is_english():
+    row = {"full_name": "Test", "birth_date": date(2000, 1, 1)}
+    assert "age: 26 years old" in document_text("contact_info", row, today=TODAY, language="en")
+
+
+def passages(table, row, language="de"):
+    document = document_text(table, row, today=TODAY, language=language)
+    return document_passages(table, document, language)
+
+
+def test_a_row_is_taken_apart_into_single_statements():
+    found = passages("projects", {
+        "name": "Paxi", "description": "Eine App für die Vorsorge, z.B. die 3. Säule. Sie entstand 2026 – in drei Tagen.",
+        "technologies": ["Angular", "NestJS"], "your_role": "Frontend Engineer", "team_size": 5,
+        "github_url": "https://github.com/example/paxi"})
+    assert Passage("statement", "Eine App für die Vorsorge, z.B. die 3. Säule") in found
+    assert Passage("statement", "in drei Tagen") in found
+    assert Passage("statement", "Frontend Engineer") in found
+    assert Passage("name", "Paxi") in found
+    assert [p.text for p in found if p.kind == "technology"] == ["Angular", "NestJS"]
+    assert not any(p.kind in ("alone", "state") for p in found)
+    # A bare "5" is close to nothing, the label makes it a statement.
+    assert Passage("figure", "team size: 5") in found and Passage("figure", "Projekt im Team, 5 Personen") in found
+    assert Passage("address", "https://github.com/example/paxi") in found
+
+
+@pytest.mark.parametrize("language,ongoing,alone", [
+    ("de", "läuft noch", "Einzelarbeit, allein umgesetzt"), ("en", "ongoing", "solo work, built alone")])
+def test_a_state_a_level_and_working_alone_are_statements_of_their_own_kind(language, ongoing, alone):
+    """Bare, "Expert" and "läuft noch" are close to almost any sentence."""
+    project = passages("projects", {"name": "CNN", "start_date": date(2026, 3, 1), "team_size": 1}, language)
+    assert Passage("state", ongoing) in project and Passage("alone", alone) in project
+    skill = passages("skills", {"name": "Python", "skill_level": "Expert"}, language)
+    assert Passage("level", "skill level: Expert") in skill and Passage("level", "Expert") in skill
+    assert not any(p.kind == "statement" for p in skill)
+
+
+def test_an_expired_certificate_has_a_state():
+    found = passages("certificates", {"name": "ITIL", "expiration_date": date(2026, 3, 3)})
+    assert Passage("state", "expiration date: 2026-03-03 (abgelaufen)") in found
+
+
+def test_a_job_title_is_a_statement_and_stands_with_its_employer():
+    row = {"company": "Novartis", "position": "Supporter", "location": "Basel",
+           "start_date": date(2020, 8, 10), "end_date": date(2024, 8, 9), "responsibilities": ["Ticketing", "Monitoring"]}
+    found = passages("work_experiences", row)
+    assert Passage("statement", "Supporter, Novartis, Basel") in found
+    assert Passage("figure", "Supporter, Novartis, Basel, 4 Jahre") in found
+    assert Passage("figure", "Supporter, Novartis, Basel, 2020-08-10 – 2024-08-09") in found
+    assert Passage("statement", "Monitoring") in found
+    ongoing = passages("work_experiences", {**row, "end_date": None}, "en")
+    assert Passage("state", "Supporter, Novartis, Basel, ongoing") in ongoing
+    assert Passage("figure", "Supporter, Novartis, Basel, 2020-08-10 – ongoing") in ongoing

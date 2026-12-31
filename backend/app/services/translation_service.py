@@ -1,4 +1,7 @@
-"""Read-only presentation overlays; never change rows used for RAG evidence."""
+"""Read-only translation overlays for the site and for the chatbot's evidence.
+
+The stored rows and their embeddings stay German.
+"""
 from typing import Literal
 
 from sqlalchemy import bindparam, text

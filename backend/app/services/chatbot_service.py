@@ -1,6 +1,5 @@
 """Retrieve evidence, generate a short answer, and fail closed before publishing."""
 import logging
-import re
 from time import perf_counter
 
 from sqlalchemy.orm import Session
@@ -9,7 +8,7 @@ from app.config import settings
 from app.schemas.chat import ChatMode, ChatResponse, SourceReference, VerificationResult
 from app.services.generator_service import GenerationError, get_generator_service
 from app.services.retriever_service import RetrieverService
-from app.services.sentence_service import first_sentence
+from app.services.sentence_service import ends_with_abbreviation, first_sentence
 from app.services.verifier_service import get_verifier_service
 
 logger = logging.getLogger(__name__)
@@ -38,14 +37,16 @@ EXCERPT_FLOOR = 0.40
 EXCERPT_GAP = 0.03
 EXCERPT_LIMIT = 2
 EXCERPT_CHARS = 170
+# Up to this many statements read as text, more as a list.
+MAX_FLOWING_STATEMENTS = 3
 NO_INFORMATION_EN = "I cannot find that information in my portfolio data."
-UNVERIFIED_INTRO_EN = "I do not have a verified answer. These are the closest portfolio excerpts (in German):"
+UNVERIFIED_INTRO_EN = "I do not have a verified answer. These are the closest portfolio excerpts:"
 # Said while OpenAI does not answer. Both sentences above would be wrong then:
 # nothing was checked, and nothing is known to be missing.
 OUTAGE = "Der KI-Dienst antwortet gerade nicht. Bitte versuche es später noch einmal."
 OUTAGE_INTRO = "Der KI-Dienst antwortet gerade nicht. Das kommt deiner Frage am nächsten:"
 OUTAGE_EN = "The AI service is not responding right now. Please try again later."
-OUTAGE_INTRO_EN = "The AI service is not responding right now. These are the closest portfolio excerpts (in German):"
+OUTAGE_INTRO_EN = "The AI service is not responding right now. These are the closest portfolio excerpts:"
 
 
 class ChatbotService:
@@ -57,7 +58,7 @@ class ChatbotService:
     def process_message(self, message: str, mode: ChatMode = ChatMode.NATURAL, *, language: str = "de") -> ChatResponse:
         start = perf_counter()
         timings = {"retrieval": 0, "generation": 0, "verification": 0}
-        results = self._retrieve_documents(message, mode)
+        results = self._retrieve_documents(message, mode, language)
         timings["retrieval"] = round((perf_counter() - start) * 1000)
         if not results:
             response = self._no_information(mode, language)
@@ -72,13 +73,13 @@ class ChatbotService:
                     response.metadata.get("fallback_reason"), timings)
         return response
 
-    def _retrieve_documents(self, message, mode):
+    def _retrieve_documents(self, message, mode, language="de"):
         # Preserve recall but never fill an empty search with unrelated recent rows.
         words = len(message.split())
         base = 0.3 if mode == ChatMode.LISTEN else 0.35
         threshold = 0.15 if words <= 3 else max(0.2, base - 0.1) if words <= 6 else base
         results = self.retriever.search(query=message, limit=8 if mode == ChatMode.NATURAL else 5,
-                                        similarity_threshold=threshold, use_mmr=True)
+                                        similarity_threshold=threshold, use_mmr=True, language=language)
         if not results:
             return []
         top = max(result.similarity for result in results)
@@ -99,29 +100,47 @@ class ChatbotService:
 
         if generated.get("found") is False:
             return self._no_information(ChatMode.NATURAL, language)
-        answer = generated.get("answer", "").strip()
-        if not answer:
+        statements = generated.get("statements")
+        if not statements:
             return self._source_fallback(results, ChatMode.NATURAL, language, "invalid_answer")
 
+        threshold = settings.VERIFICATION_THRESHOLD_EN if language == "en" else settings.VERIFICATION_THRESHOLD
         started = perf_counter()
         try:
-            checked = self.verifier.verify_response(answer, results, **({"language": language, "threshold": settings.VERIFICATION_THRESHOLD_EN} if language == "en" else {}))
+            checked = self.verifier.verify_statements(statements, results, threshold=threshold, language=language)
         except Exception:
             logger.exception("Verification unavailable; using source excerpts")
             return self._source_fallback(results, ChatMode.NATURAL, language, "verifier_error")
         finally:
             timings["verification"] = round((perf_counter() - started) * 1000)
-        if not checked.is_verified:
+        # The first statement answers the question, the others only add to it. One
+        # of them without support is left out, it does not cost the whole answer.
+        if not checked.details[0].get("is_verified"):
             return self._source_fallback(results, ChatMode.NATURAL, language, "rejected")
 
-        cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
-        return ChatResponse(answer=answer, outcome="answered", mode=ChatMode.NATURAL,
+        supported = [(statement.text, detail["sources"]) for statement, detail in zip(statements, checked.details)
+                     if detail["is_verified"]]
+        confidence = min(detail["similarity"] for detail in checked.details if detail["is_verified"])
+        cited = {number for _, numbers in supported for number in numbers}
+        return ChatResponse(answer=self._compose(supported, language), outcome="answered", mode=ChatMode.NATURAL,
                             sources=[s for s in self._sources(results) if s.index in cited],
-                            confidence=checked.confidence,
-                            verification=VerificationResult(is_verified=True, confidence=checked.confidence,
-                                                            threshold=settings.VERIFICATION_THRESHOLD_EN if language == "en" else settings.VERIFICATION_THRESHOLD),
+                            confidence=confidence,
+                            verification=VerificationResult(is_verified=True, confidence=confidence, threshold=threshold),
                             metadata={"model": generated.get("model"), "tokens_used": generated.get("tokens_used"),
-                                      "results_count": len(results)})
+                                      "results_count": len(results),
+                                      "statements_dropped": len(statements) - len(supported)})
+
+    @staticmethod
+    def _compose(statements, language) -> str:
+        """The visible text: every statement ends with the numbers of its sources."""
+        parts = []
+        for text, numbers in statements:
+            if not ends_with_abbreviation(text, language):
+                text = text.rstrip(" .!?")
+            parts.append(f"{text} {''.join(f'[{number}]' for number in numbers)}.")
+        if len(parts) > MAX_FLOWING_STATEMENTS:
+            return "\n".join(f"• {part}" for part in parts)
+        return " ".join(parts)
 
     def _source_fallback(self, results, mode, language="de", reason=None):
         """Quote the closest rows. `reason` says why there is no answer; it is None
@@ -132,7 +151,7 @@ class ChatbotService:
         if relevant:
             excerpts = []
             for index, result in enumerate(relevant, 1):
-                summary = first_sentence(result.content or "", max_chars=EXCERPT_CHARS)
+                summary = first_sentence(result.content or "", max_chars=EXCERPT_CHARS, language=language)
                 excerpts.append(f"• {result.title}: {summary} [{index}]" if summary
                                 else f"• {result.title} [{index}]")
             intro = ((OUTAGE_INTRO_EN if outage else UNVERIFIED_INTRO_EN) if language == "en"

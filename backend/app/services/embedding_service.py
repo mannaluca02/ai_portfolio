@@ -60,7 +60,9 @@ class EmbeddingService:
     # same evidence every time. In production that stage cost 3.0-6.2 s per
     # answer against 0.75-0.95 s locally and was the largest share of the 30 s
     # timeouts. Class-level, because __init__ reruns on the singleton.
-    _CACHE_SIZE = 512
+    # The rows of both languages hold 477 passages (2026-12-31). The rest is room
+    # for new rows and for the lists of technologies that claims name.
+    _CACHE_SIZE = 1024
     _document_cache: "OrderedDict[str, np.ndarray]" = OrderedDict()
     _cache_lock = Lock()
 

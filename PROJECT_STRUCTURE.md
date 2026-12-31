@@ -109,6 +109,7 @@ ai_portfolio/
 │   │   │   ├── retriever_service.py    # pgvector Similarity Search
 │   │   │   ├── generator_service.py    # LLM Response Generation
 │   │   │   ├── verifier_service.py     # Semantic Verification
+│   │   │   ├── claim_rules.py          # Word and Number Rules of the Verification
 │   │   │   ├── link_service.py         # Link Generation
 │   │   │   └── rate_limiter_service.py # Rate Limiting Logic
 │   │   ├── models/              # Database Models (SQLAlchemy)
