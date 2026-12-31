@@ -260,7 +260,8 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
   the evidence the model sees (`document_service.DERIVED_FIELDS`). The length of
   a job and whether an entry is over or has expired are computed the same way.
 7. **Counts and lists are written by the code** (`overview_service.py`): a
-  statement that cites a list is replaced by its computed sentence, true or not.
+  statement that cites a list is replaced by its computed sentence, true or not,
+  and several about the same list by one.
   This is as short as the statement (the count, or the entries it names), and
   complete as soon as the statement says anything that is not on the list or the
   question asks for a name that is not. The profile is no list, its rows are
