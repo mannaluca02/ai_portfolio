@@ -69,6 +69,10 @@ The chatbot supports two modes:
     among them, and the visitor reads the computed sentence, not the LLM's own
   - The overviews are read once a day. After a change to the data, restart the
     backend
+  - A follow-up question ("Und was hat er dort gemacht?") arrives with the last two
+    questions and their answers (`ChatRequest.history`). The LLM first writes it out as
+    a question of its own (`standalone_question()`), and search, answer and check only
+    see that one. Earlier answers are never evidence
   - Responses are verified against source material to prevent hallucinations
   - English questions are searched on the German embeddings, but the evidence is
     the translated row (`content_translations`), for the model and the verifier

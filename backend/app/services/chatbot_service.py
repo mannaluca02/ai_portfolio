@@ -1,11 +1,12 @@
 """Retrieve evidence, generate a short answer, and fail closed before publishing."""
 import logging
+from collections.abc import Sequence
 from time import perf_counter
 
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.schemas.chat import ChatMode, ChatResponse, SourceReference, VerificationResult
+from app.schemas.chat import ChatMode, ChatResponse, ChatTurn, SourceReference, VerificationResult
 from app.services.generator_service import GenerationError, get_generator_service
 from app.services.overview_service import overview_sources
 from app.services.retriever_service import RetrieverService, SearchResult
@@ -62,22 +63,31 @@ class ChatbotService:
         self.generator = get_generator_service()
         self.verifier = get_verifier_service()
 
-    def process_message(self, message: str, mode: ChatMode = ChatMode.NATURAL, *, language: str = "de") -> ChatResponse:
+    def process_message(self, message: str, mode: ChatMode = ChatMode.NATURAL, *, language: str = "de",
+                        history: Sequence[ChatTurn] = ()) -> ChatResponse:
         start = perf_counter()
-        timings = {"retrieval": 0, "generation": 0, "verification": 0}
+        timings = {"rewriting": 0, "retrieval": 0, "generation": 0, "verification": 0}
         # The legacy performance setting SKIP_VERIFICATION selects safe excerpts.
         generate = mode == ChatMode.NATURAL and not settings.SKIP_VERIFICATION
-        results = self._retrieve_documents(message, mode, language)
+        question = message
+        if history and generate:
+            # The conversation ends here. Search, answer and check only see the question.
+            question = self.generator.standalone_question(message, history, language=language)
+            timings["rewriting"] = round((perf_counter() - start) * 1000)
+        started = perf_counter()
+        results = self._retrieve_documents(question, mode, language)
         overviews = self._overviews(language) if results and generate else []
-        timings["retrieval"] = round((perf_counter() - start) * 1000)
+        timings["retrieval"] = round((perf_counter() - started) * 1000)
         if not results:
             response = self._no_information(mode, language)
         elif generate:
-            response = self._natural_response(message, results, overviews, timings, language)
+            response = self._natural_response(question, results, overviews, timings, language)
         else:
             response = self._source_fallback(results, mode, language)
         response.metadata = {**(response.metadata or {}), "timings_ms": timings,
                              "processing_time_ms": round((perf_counter() - start) * 1000)}
+        if question != message:
+            response.metadata["standalone_question"] = question
         logger.info("Chat outcome=%s reason=%s timings_ms=%s", response.outcome,
                     response.metadata.get("fallback_reason"), timings)
         return response

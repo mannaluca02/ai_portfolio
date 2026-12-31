@@ -1,6 +1,6 @@
 {
   "review_date": "2026-12-31",
-  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out. The three overviews are no rows but computed from the tables named in computed_from. After migration_13_cv_facts.sql: the changed rows and two new projects are shown as that file writes them. The job and the skill of migration_14_job_and_ml_skills.sql are listed without the values that are still open there.",
+  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out. The three overviews are no rows but computed from the tables named in computed_from. After migration_13_cv_facts.sql: the changed rows and two new projects are shown as that file writes them. The job and the two skills of migration_14_job_and_ml_skills.sql are listed without the values that are still open there.",
   "urls": [
     "https://www.lucamanna.ch/api/projects",
     "https://www.lucamanna.ch/api/work-experiences",
@@ -654,6 +654,19 @@
       "slug": "skill-pytorch",
       "section": "skills",
       "anchor": "pytorch",
+      "open_in_migration_14": [
+        "skill_level",
+        "years_of_experience"
+      ]
+    },
+    {
+      "table": "skills",
+      "name": "XGBoost",
+      "category": "Machine Learning",
+      "description": "Gradient Boosting mit Entscheidungsbäumen. Das beste Modell im Product Affinity Model.",
+      "slug": "skill-xgboost",
+      "section": "skills",
+      "anchor": "xgboost",
       "open_in_migration_14": [
         "skill_level",
         "years_of_experience"

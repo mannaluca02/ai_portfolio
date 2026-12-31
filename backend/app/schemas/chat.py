@@ -8,16 +8,30 @@ from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, Field
 
 
+# For a question, and for each entry of the conversation before it. The widget cuts
+# longer answers (frontend/lib/chat-history.ts).
+MAX_MESSAGE_CHARS = 1000
+
+
 class ChatMode(str, Enum):
     """Chat mode enum"""
     LISTEN = "listen"
     NATURAL = "natural"
 
 
+class ChatTurn(BaseModel):
+    """One message of the conversation so far"""
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+
 class ChatRequest(BaseModel):
     """Chat request schema"""
     language: Literal["de", "en"] = "de"
-    message: str = Field(..., min_length=1, max_length=1000, description="User's question")
+    message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS, description="User's question")
+    history: list[ChatTurn] = Field(
+        default_factory=list, max_length=4,
+        description="The last two questions with their answers. Only used to understand the message")
     mode: ChatMode = Field(default=ChatMode.NATURAL, description="Chat mode (listen or natural)")
     session_id: str | None = Field(None, description="Optional session ID for conversation tracking")
 

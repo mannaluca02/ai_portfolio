@@ -116,4 +116,16 @@ async def test_middleware_preserves_body_and_rejects_unknown_modes(api, monkeypa
     assert success.status_code == 200
     assert success.headers['x-ratelimit-daily-remaining'] == '9'
     assert invalid.status_code == 422
-    process.assert_called_once_with("Python?", ChatMode.NATURAL, language=language)
+    process.assert_called_once_with("Python?", ChatMode.NATURAL, language=language, history=[])
+
+
+@pytest.mark.asyncio
+async def test_the_conversation_reaches_the_chatbot(api, monkeypatch):
+    app, _ = api
+    process = Mock(return_value=ChatResponse(answer="No information", mode=ChatMode.NATURAL, confidence=0))
+    monkeypatch.setattr(chat_api, "get_chatbot_service", lambda db: Mock(process_message=process))
+    history = [{"role": "user", "content": "Was ist Paxi?"}, {"role": "assistant", "content": "Ein Projekt [1]."}]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post('/api/chat', json={"message": "Womit gebaut?", "history": history})
+    assert response.status_code == 200
+    assert [turn.model_dump() for turn in process.call_args.kwargs["history"]] == history

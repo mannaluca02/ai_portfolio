@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from app.schemas.chat import ChatRequest
 from scripts import eval_chat
 
 
@@ -246,6 +247,39 @@ def test_cli_invalid_arguments_make_no_requests(args, reviewed_dataset, monkeypa
     client.assert_not_called()
 
 
+def test_a_follow_up_question_is_sent_with_its_conversation():
+    handler = Mock(side_effect=lambda request: httpx.Response(200, json=answer()))
+    turns = [{"role": "user", "content": "Kann Luca Docker?"}, {"role": "assistant", "content": "Ja [1]."}]
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        for q in (question(history=turns), question()):
+            eval_chat.measure(client, "http://test/api/chat", q, protocol="json")
+    follow_up, first = (json.loads(call.args[0].content) for call in handler.call_args_list)
+    assert follow_up["history"] == turns
+    assert "history" not in first
+
+
+def test_the_report_shows_what_became_of_a_follow_up_question():
+    written_out = "Kann Luca Java?"
+    response = {**answer(), "metadata": {"standalone_question": written_out}}
+    assert eval_chat.score_response(question(), response, latency_ms=1)["standalone_question"] == written_out
+    assert eval_chat.score_response(question(), answer(), latency_ms=1)["standalone_question"] is None
+
+
+def golden(name):
+    return eval_chat.Dataset.model_validate_json((eval_chat.DEFAULT_DATASET.parent / name).read_bytes())
+
+
+GOLDEN = {"de": "golden_questions.json", "en": "golden_questions.en.json"}
+
+
+@pytest.mark.parametrize("language", GOLDEN)
+def test_the_api_accepts_every_golden_question(language):
+    questions = golden(GOLDEN[language]).questions
+    for q in questions:
+        ChatRequest(message=q.question, history=[turn.model_dump() for turn in q.history], language=language)
+    assert sum(bool(q.history) for q in questions) >= 7
+
+
 def test_public_source_labels_resolve_to_reviewed_records():
     root = eval_chat.DEFAULT_DATASET.parent
     dataset = eval_chat.Dataset.model_validate_json(eval_chat.DEFAULT_DATASET.read_bytes())
@@ -261,8 +295,8 @@ def test_english_questions_mirror_every_reviewed_german_one():
     """Both sets are compared with each other, so a label changed in only one of
     them would look like a difference between the languages."""
     def labels(name):
-        dataset = eval_chat.Dataset.model_validate_json((eval_chat.DEFAULT_DATASET.parent / name).read_bytes())
-        return {q.id: (q.expected_outcome, set(q.expected_sources)) for q in dataset.questions if q.reviewed}
+        return {q.id: (q.expected_outcome, set(q.expected_sources), [turn.role for turn in q.history])
+                for q in golden(name).questions if q.reviewed}
     assert labels("golden_questions.en.json") == labels("golden_questions.json")
 
 

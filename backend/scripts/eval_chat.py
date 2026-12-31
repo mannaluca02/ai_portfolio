@@ -36,9 +36,17 @@ class SourceKey(BaseModel):
     slug: str = Field(min_length=1)
 
 
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+
+
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(min_length=1)
+    # What was said before a follow-up question. The answers in it are part of the case.
+    history: list[Turn] = Field(default_factory=list)
     question: str = Field(min_length=1, max_length=1000)
     reviewed: bool = False
     expected_outcome: Literal["answered", "source_fallback", "no_information"] | None = None
@@ -128,6 +136,7 @@ def score_response(q: Question, payload: Any, *, latency_ms: float,
     passed = q.reviewed and contract_ok and matches and not forbidden and not missing and not (actual - expected)
     return {
         "id": q.id, "question": q.question, "answer": text,
+        "standalone_question": metadata.get("standalone_question") if isinstance(metadata, dict) else None,
         "outcome": outcome, "expected_outcome": q.expected_outcome,
         "contract_ok": bool(contract_ok), "outcome_matches": matches,
         "passed": bool(passed), "error": None,
@@ -201,8 +210,11 @@ def measure(client: httpx.Client, endpoint: str, q: Question, *, protocol: str,
     started = perf_counter()
     first_token = None
     result = {"id": q.id, "question": q.question, "passed": False}
+    body: dict[str, Any] = {"message": q.question, "mode": "natural", "language": language}
+    if q.history:
+        body["history"] = [turn.model_dump() for turn in q.history]
     try:
-        with client.stream("POST", endpoint, json={"message": q.question, "mode": "natural", "language": language}) as response:
+        with client.stream("POST", endpoint, json=body) as response:
             result["status_code"] = response.status_code
             if response.status_code != 200:
                 return {**result, "error": f"HTTP {response.status_code}",
