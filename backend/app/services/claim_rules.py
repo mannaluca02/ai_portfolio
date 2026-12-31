@@ -21,6 +21,7 @@ NEGATION = re.compile(r"\b(?:nicht|nie|niemals|nein|kein\w*|ohne|weder|anstatt|a
 WITHOUT = re.compile(r"\b(?:ohne|without)\b", re.I)
 # "nicht nur Python, sondern auch SQL" denies neither.
 NOT_ONLY = re.compile(r"\b(?:nicht (?:nur|bloss)|not (?:only|just))\b", re.I)
+OPENING_NO = re.compile(r"^\W*(?:nein|no)\s*[,;:.–-]\s*", re.I)
 # What an inflected word adds: "Angulars", "Backends", "Netzen".
 ENDINGS = frozenset({"", "s", "es", "n", "en"})
 
@@ -78,12 +79,13 @@ person personen leute mensch menschen datenbank datenbanken grafik grafiken diag
 texte antwort antworten frage fragen anfrage anfragen suche training test tests qualität genauigkeit fehler
 vergleich auswahl planung betrieb interesse interessen stärke stärken hilfe unterstützung zusammenarbeit mitarbeit
 verwaltung prozess prozesse programm programme programmierung programmiersprache skript skripte punkt punkte
-prozent zahl zahlen wert werte schritt schritte phase phasen gebiet gebiete fach fächer auszeichnung zertifikat
-zertifikate zertifizierung prüfung rahmen grund gründe art form nutzung kontakt verfügung leistung leistungen
-einblick netz netze netzwerk paper publikation künstliche künstlicher intelligenz maschinelles maschinellem lernen
+resultat resultate pensum prozent zahl zahlen wert werte schritt schritte phase phasen gebiet gebiete fach fächer
+auszeichnung zertifikat zertifikate zertifizierung prüfung rahmen grund gründe art form nutzung kontakt verfügung
+leistung leistungen einblick netz netze netzwerk paper publikation künstliche künstlicher intelligenz maschinelles maschinellem lernen
 neuronales neuronale anfänger anfängerin einsteiger fortgeschrittene student studentin beitrag idee aufwand zugriff
 umgebung infrastruktur support service dienst dienste wettbewerb veranstaltung platz rang preis zahlung zahlungen
-buchung buchungen rechnung rechnungen spende spenden verein vereine deutsch englisch code repository datei dateien
+buchung buchungen rechnung rechnungen spende spenden verein vereine unfall unfälle strasse strassen verkehr strom
+energie intervall intervalle zeitung deutsch englisch code repository datei dateien
 year years month months experience skill skills responsibilities project projects work education degree studies
 student development language languages tool tools software engineering role currently previously technically
 alongside key main
@@ -91,15 +93,15 @@ alongside key main
 # Words that only connect the owner with a skill or a project. "Luca nutzt Python"
 # says nothing beyond the name of that row, "Luca unterrichtet Python" does.
 CONNECTING_WORDS = frozenset("""
-kennt kennen nutzt nutzte verwendet verwendete setzt setzte eingesetzt arbeitet arbeitete gearbeitet beherrscht
+kennt kennen nutzt nutzte verwendet verwendete setzt setzte eingesetzt arbeiten arbeitet arbeitete gearbeitet beherrscht
 umgehen programmieren programmiert programmierte entwickelt entwickelte gebaut baute erstellt erstellte umgesetzt
 erhalten erhielt bestanden absolviert absolvierte abgeschlossen ausgezeichnet eingestuft verfügt besitzt bringt kommt
 spricht nahm teilgenommen beteiligt tätig zuständig bietet umfasst enthält basiert dient gilt stammt befindet heisst
 lautet zählt gehört gehören ermöglicht erreichbar finden begann begonnen startete dauert dauerte läuft erfahrung
 erfahrungen kenntnis kenntnisse fähigkeit fähigkeiten projekt projekte projekten einsatz jahr jahre jahren technologie
 sprache programmiersprache werkzeug
-knows know familiar uses used works worked working experienced program programming skilled develop developed built build
-created obtained received completed passed named holds speaks speak rated listed began started took part joined
+knows know familiar uses used work works worked working experienced program programming skilled develop developed
+built build created obtained received completed passed named holds speaks speak rated listed began started took part joined
 participated lasted runs called serves served offers provides based include includes contains covers handles handled
 find found reached available belongs experience knowledge skill skills project projects year years technology language
 tool
@@ -148,6 +150,8 @@ NUMBER_IN_COMPOUND = re.compile(
     r"\b(\d+|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf"
     r"|two|three|four|five|six|seven|eight|nine|ten)-?"
     r"(?=er-?(?:team|gruppe)|köpfig|jähr|tägig|monat|wöch|stünd|person|member|year|day|month|week)", re.I)
+MILLIONS = re.compile(rf"\b([1-9]\d{{0,2}}(?:[.,'’]\d{{3}})+|\d+(?:[.,]\d+)?|einer?(?: halben?)?|(?:half )?a|one"
+                      rf"|{'|'.join(NUMBER_WORDS)})\s?(?:Mio\b\.?|Million(?:en|s)?\b)", re.I)
 FIGURE_OR_WORD = re.compile(r"\d+(?:[.,'’]\d+)*(?=(?:st|nd|rd|th)?(?!\w))|\w+")
 # What stands before its figure: "Note 5.5", "Rang 9", "9th out of 97".
 # The overall grade is the field of that name, "Gesamtnote 6.0" may not take that of one subject.
@@ -169,8 +173,18 @@ def _values(token: str) -> frozenset:
     return frozenset(values or {token})
 
 
+def _millions(match: re.Match) -> str:
+    amount = match[1].casefold()
+    if amount[0].isdigit():
+        value = max(_values(amount))      # "1.000 Mio." are a thousand of them
+    else:
+        value = 0.5 if "hal" in amount else NUMBER_WORDS.get(amount, 1)
+    return f"{round(value * 1_000_000)}"
+
+
 def _with_digits(text: str) -> str:
-    """"zweiter Platz", "5erteam" and "allein" as "2 Platz", "5 erteam" and "1"."""
+    """"zweiter Platz", "5erteam", "allein" and "50 Mio." as "2 Platz", "5 erteam", "1" and "50000000"."""
+    text = MILLIONS.sub(_millions, text)
     text = RANK.sub(lambda match: f"{match.lastindex} ", WORKED_ALONE.sub(" 1 ", text))
     return NUMBER_IN_COMPOUND.sub(lambda match: f"{NUMBER_WORDS.get(match[1].casefold(), match[1])} ", text)
 
@@ -353,8 +367,12 @@ def _wrong_address(claim: str, document: str, names: frozenset[str]) -> bool:
 
 
 def _plain(text: str) -> str:
-    """Without spellings that would fall apart into single letters: E-Mail, B.Sc., CNNs."""
+    """Without spellings that would fall apart into single letters: E-Mail, B.Sc., CNNs.
+
+    "Schweizer Strassen" are streets in "Schweiz", but "ist Schweizer" is a nationality.
+    """
     text = re.sub(r"\bE-Mail", "Email", ADDRESS.sub(" ", text))
+    text = re.sub(r"\bSchweizer(?= [A-ZÄÖÜ])", "Schweiz", text)
     text = re.sub(r"\b([BM])\.\s?Sc\b\.?", r"\1Sc", text)
     return re.sub(r"\b([A-ZÄÖÜ]{2,})s\b", r"\1", text)
 
@@ -409,9 +427,22 @@ def _words(pattern: str) -> re.Pattern:
 NEEDED_WORDS = [(_words(claim), _words(row or claim)) for claim, row in (
     (r"expert\w*", None),
     (r"intermediate|fortgeschritten\w*|mittlere\w? (?:niveau|stufe)", r"intermediate|fortgeschritten\w*"),
+    # "Fortgeschritten" translates Intermediate, "advanced" says more. "Advanced methods" are no level.
+    (r"advanced (?:\w+ ){0,2}(?:skills?|knowledge|level|experience|user)|(?:is|are) advanced", r"advanced|expert\w*"),
     (r"beginner\w*|anfänger\w*|einsteiger\w*|grundkenntnisse\w*|basic (?:knowledge|skills|level)",
      r"beginner\w*|anfänger\w*"),
+    (r"junior|senior", None),
+    (r"vollzeit\w*|full[- ]?time", None),
+    (r"teilzeit\w*|part[- ]?time", None),
+    # Somebody sold it. "Welche Produkte verkauft werden" is no sale.
+    (r"(?:hat|hatte|wurde|ist|war)\b[^,]*\bverkauft|verkaufte|(?:has|had|was|been)\b[^,]*\bsold"
+     r"|(?<=^)\w+(?: \w+)? sold",
+     r"\w*verk[aä]uf\w*|sold|sells?|selling|sales?"),
     (r"native|muttersprach\w*|mother tongue", None),
+    # Without a noun behind it, see _plain.
+    (r"schweizer(?:in)?|is swiss(?! \w)", None),
+    (r"staatsangehörig\w*|staatsbürger\w*|nationalität|(?:niederlassungs|aufenthalts|arbeits)bewilligung"
+     r"|citizen\w*|nationality|(?:residence|work) permit", None),
     (r"abgelaufen|verfallen|expired|lapsed", r"abgelaufen|expired"),
     (r"bachelor\w*|bsc", None),
     (r"master|master['’]s|master(?:abschluss|studium|arbeit)|msc", None),
@@ -428,15 +459,28 @@ NEEDED_WORDS = [(_words(claim), _words(row or claim)) for claim, row in (
      r"|leader|manager|director",
      r"\w*leite\w*|\w*leitung|geleitet|führung|\w*führer\w*|ceo|led|lead\w*|head|manager\w*|director"),
 )]
-LEVEL = _words(r"expert\w*|intermediate|fortgeschritten\w*|beginner\w*|anfänger\w*|\w*niveau|\w*stufe|level")
-_DONE = (r"absolvierte|beendete|abgeschlossen\w*|abgelaufen|verfallen|abgebrochen"
-         r"|completed|finished|graduated|expired|lapsed|ended")
+LEVEL = _words(r"expert\w*|advanced|intermediate|fortgeschritten\w*|beginner\w*|anfänger\w*|\w*niveau|\w*stufe|level")
+_WHEN = (rf"(?:(?:19|20)\d\d|(?:\d{{1,2}}(?:\.|st|nd|rd|th)?\s?(?:of )?)?(?:{_MONTH})"
+         r"|(?:letzt|vorig|vergangen)e\w?|vor kurzem|last|recently)\b")
+_ENDED_EARLY = (r"abgebrochen|brach\b.*\bab|drop(?:s|ped)? out", r"entlassen|gefeuert|fired|dismissed|laid off|let go",
+                r"gekündigt|kündigte|quit|resigned")
+_DONE = (rf"{'|'.join(_ENDED_EARLY)}|absolvierte|beendete|endeten?|abgeschlossen\w*|abgelaufen|verfallen|verlassen"
+         r"|verliess|ausgeschieden|aufgehört|fertig|done with|completed|finished|graduated|expired|lapsed|ended"
+         r"|(?<!the )left")
 SAYS_OVER = re.compile(
-    rf"\b(?:{_DONE}|schloss|nicht mehr|no longer|dropped out)\b|\b(?:hat|habe|hatte)\b.*\b(?:absolviert|beendet)\b"
+    rf"\b(?:{_DONE}|schloss|nicht mehr|no longer)\b"
+    r"|\b(?:hat|habe|hatte|ist|sind|war|wurde)\b.*\b(?:absolviert|beendet)\b"
+    rf"|\b(?:war|hat|arbeitete|besuchte|dauerte)\b.*(?<!noch )\bbis (?:(?:zum|im|ende|anfang|mitte) )*{_WHEN}"
+    rf"|\b(?:was|worked|studied|attended|lasted)\b.*\b(?:until|to) (?:the end of )?{_WHEN}"
     r"|\b(?:hat|besitzt|has|holds|earned|obtained|received)\s+(?:(?:einen|ein|a|an|his|the|den|seinen)\s+)?"
     r"(?:bachelor|bsc|abschluss|degree)", re.I)
 SAYS_NOT_OVER = re.compile(
-    rf"(?:\b(?:nicht|nie|not|never)|n['’]t)\W+(?:\w+\W+){{0,2}}?(?:{_DONE}|absolviert|beendet)\b", re.I)
+    rf"(?:\b(?:nicht|nie|not|never)|n['’]t)\W+(?:\w+\W+){{0,2}}?(?:{_DONE}|absolviert|beendet)\b"
+    rf"|\bschliesst\b(?:(?!{NEGATION.pattern}).)*\bab\b"
+    r"|\b(?:will|expects? to|expected to) (?:graduate|finish|complete)\b", re.I)
+# What "beendet" in a row does not tell: how it ended, or that somebody wanted it to end.
+WAYS_IT_ENDED = [_words(way) for way in (
+    *_ENDED_EARLY, r"(?:will|möchte|wollte) nicht (?:mehr|länger)|no longer want(?:s|ed)?")]
 SAYS_CURRENT = re.compile(
     r"\b(?:derzeit|aktuell\w*|momentan\w*|zurzeit|gegenwärtig\w*|weiterhin|nach wie vor|immer noch|noch immer"
     r"|(?:ist|läuft|dauert|studiert|arbeitet|besucht|gilt)\b.{0,40}\bnoch|currently|at the moment|still|ongoing|in progress)\b",
@@ -464,8 +508,16 @@ SPOKEN = {"german": "deutsch", "english": "englisch", "french": "französisch", 
 SPOKEN_NAME = re.compile(rf"\b({'|'.join((*SPOKEN, *SPOKEN.values()))})", re.I)
 SPOKEN_LEVEL = _words(rf"{LEVEL.pattern}|[abc][12]|muttersprach\w*|native|mother tongue")
 EMPLOYED = _words(r"arbeite\w*|gearbeitet|angestellt|beschäftigt|employed|work(?:ed|s|ing)(?! (?:on|with)\b)")
+HIRED = _words(r"angestellt\w*|hired|employee|employed by")
 WITHOUT_EMPLOYER = frozenset({"projects", "skills", "education", "contact_info"})
 AT_COMPANY = re.compile(r"\b(?:bei|at)\s+(?:der\s+|dem\s+|the\s+)?[A-ZÄÖÜ]")
+YEARS_AT_THE_END = re.compile(r"\s+(?:19|20)\d\d(?:\s?[–-]\s?(?:19|20)\d\d)?$")
+# "Ist die Plattform schon online?" asks for a state, "Hat sie schon mit Docker gearbeitet?" for an experience.
+ASKS_IF_DONE = re.compile(r"^\W*(?:(?:ist|sind|is|are)\b.*\b(?:schon|bereits|already|yet)"
+                          r"|(?:hat|has|does)\b.*\b(?:bachelor|bsc|\w*abschluss|degree))\b", re.I)
+# "Arbeitet Ada bei Novartis?" asks for today, "Ist Ada bei Novartis gewesen?" does not.
+ASKS_FOR_TODAY = re.compile(r"^(?!.*\b(?:gewesen|worden)\b)\W*(?:arbeitet|studiert|ist|is|does\b.*\b(?:work|study))\b"
+                            r".*\b(?:bei|an|von|für|at|of|for)\b", re.I)
 CLAUSE_END = re.compile(r"[,;:.!?]\s+|\s+[–—-]\s+|\n")
 
 
@@ -473,11 +525,46 @@ def talks_about_state(claim: str) -> bool:
     return any(pattern.search(claim) for pattern in (SAYS_OVER, SAYS_NOT_OVER, SAYS_CURRENT, VALID))
 
 
+def without_no(claim: str, question: str) -> str:
+    """The claim without a "Nein" that says the same as the rest of it.
+
+    "Nein, die Lehre endete 2024" answers "Arbeitet Ada noch dort?", and the rest is
+    compared with the row. After any other question "Nein" needs evidence of its own.
+    """
+    rest = OPENING_NO.sub("", claim)
+    if SAYS_CURRENT.search(rest) or SAYS_NOT_OVER.search(rest):
+        same = SAYS_OVER.search(question) or ASKS_IF_DONE.search(question)
+    else:
+        same = SAYS_OVER.search(rest) and any(
+            asks.search(question) for asks in (SAYS_CURRENT, VALID, ASKS_FOR_TODAY))
+    return rest if same else claim
+
+
+def asks_about(question: str, text: str, corpus: Corpus = Corpus()) -> bool:
+    """Whether the text contains anything that the question names.
+
+    A true sentence about a finished job is no "Nein" to "Studiert Ada noch?". Words that
+    fit every row, such as "arbeitet" or "abgeschlossen", do not count. If the question
+    has a name in it, only the name does: not every "Zertifikat" is the one from Cambridge.
+    """
+    said = own_words(text, corpus)
+    named = [word for word in own_words(question, corpus)
+             if word not in CONNECTING_WORDS and not talks_about_state(word)]
+    names = [word for word in named
+             if word in corpus.entities and word not in COMMON_WORDS and not ENTRY.fullmatch(word)]
+    # "Studium" and "studiert" are about the same, "Masterabschluss" and "Abschluss" as well.
+    return any(_inflected(word, other) or _stem(word)[:5] == _stem(other)[:5] or len(other) > 5 and word.endswith(other)
+               for word in names or named for other in said)
+
+
 def _wrong_state(claim: str, table: str, fields: dict[str, str], corpus: Corpus) -> bool:
     """A finished entry described as current, or an ongoing one as finished."""
     not_over = bool(SAYS_NOT_OVER.search(claim))
     over = bool(SAYS_OVER.search(claim)) and not not_over
     state = entry_state(fields)
+    if not (state == "ongoing" and not_over) and any(
+            way.search(claim) and not any(map(way.search, fields.values())) for way in WAYS_IT_ENDED):
+        return True
     if state == "over":
         present = table in PRESENT and PRESENT[table].search(claim) and not _negates(claim)
         return not over and bool(not_over or SAYS_CURRENT.search(claim) or present)
@@ -536,11 +623,22 @@ def _says_all(words: list[str], said: list[str]) -> bool:
     return all(any(_stem(word) == _stem(other) or _inflected(word, other) for other in said) for word in words)
 
 
-def _denied(claim: str, document: str) -> bool:
-    """The row says "das Sprachmodell rechnet nie", the claim says that it does."""
-    said = own_words(claim)
-    return any((words := own_words(clause)) and _says_all(words, said)
+def _denied(claim: str, document: str, corpus: Corpus) -> bool:
+    """The row says "das Sprachmodell rechnet nie", the claim says that it does.
+
+    The row may say more than the claim: "auf 200 Testfällen war es nicht genauer"
+    denies "es war genauer". But then the claim has to name what is denied, "genauer".
+    """
+    said = own_words(claim, corpus)
+    return any((words := own_words(clause, corpus)) and said
+               and (_says_all(words, said) or _says_all(said, words) and _says_all(_denied_word(clause), said))
                for clause in CLAUSE_END.split(document) if _negates(clause))
+
+
+def _denied_word(clause: str) -> list[str]:
+    """What the negation stands next to: "nicht genauer" denies "genauer", "rechnet nie" denies "rechnet"."""
+    before, _, after = NEGATION.sub("\n", NOT_ONLY.sub(" ", clause), count=1).partition("\n")
+    return own_words(after)[:1] or own_words(before)[-1:]
 
 
 def contradiction(claim: str, table: str, document: str, corpus: Corpus = Corpus(), language: str = "de") -> str:
@@ -560,10 +658,11 @@ def contradiction(claim: str, table: str, document: str, corpus: Corpus = Corpus
         return "state"
     if not _negates(claim):
         # A hackathon for PostFinance is no job at PostFinance, and a student of the FHNW does not work there.
-        if (table in WITHOUT_EMPLOYER and fields.get("degree_type") != "Ausbildung" and EMPLOYED.search(claim)
-                and AT_COMPANY.search(claim.replace(title, " ") if title else claim)):
+        if table in WITHOUT_EMPLOYER and fields.get("degree_type") != "Ausbildung" and (
+                EMPLOYED.search(claim) and AT_COMPANY.search(claim.replace(title, " ") if title else claim)
+                or HIRED.search(claim) and not HIRED.search(document)):
             return "employment"
-        if _denied(claim, document):
+        if _denied(claim, document, corpus):
             return "opposite"
     if table == "languages" and _wrong_language(claim, document):
         return "name"
@@ -626,7 +725,22 @@ def _is_ordinary(word: str, corpus: Corpus) -> bool:
             or word in corpus.vocabulary and word not in corpus.entities)
 
 
+def names_of(title: str) -> set[str]:
+    """"Paxi (Pax Digital Advisor)" is also called "Paxi", "MySQL / MariaDB" "MySQL"
+    and "Graphanalyse: 20 Minuten 2020–2024" "20 Minuten"."""
+    parts = [part for part in re.split(r"\s+[–/-]\s+|:\s+|\s*[()]\s*", title) if re.search(r"[^\W\d]", part)]
+    return {title, *parts, *(YEARS_AT_THE_END.sub("", part) for part in parts)}
+
+
+def names_used(claim: str, title: str) -> set[str]:
+    """The names of a row, but not a part that the claim means as a figure.
+
+    "bei 20 Minuten" names the newspaper, "dauerte 20 Minuten" and "innerhalb von 20 Minuten" do not.
+    """
+    return {name for name in names_of(title) if name == title or not name[0].isdigit()
+            or re.search(rf"(?<!innerhalb )(?<!dauer )(?<!zeit )\b(?:bei|von|für|\w*zeitung|redaktion|at|of|for|by|from"
+                         rf"|the|newspaper|newsroom)\W+{re.escape(name)}", claim, re.I)}
+
+
 def _mentions(claim: str, name: str) -> bool:
-    """"Paxi (Pax Digital Advisor)" is also called "Paxi", and "MySQL / MariaDB" "MySQL"."""
-    called = [name, *(part for part in re.split(r"\s+[–/-]\s+|\s*[()]\s*", name) if part)]
-    return any(re.search(rf"(?<!\w){re.escape(part)}(?:s(?!\w)|(?!\w))", claim, re.I) for part in called)
+    return any(re.search(rf"(?<!\w){re.escape(part)}(?:s(?!\w)|(?!\w))", claim, re.I) for part in names_of(name))

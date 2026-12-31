@@ -204,6 +204,14 @@ def test_a_list_speaks_for_itself(claim, said):
     assert in_words_of([EXPERT], claim, CORPUS) == (EXPERT.text if said == "ALL" else said)
 
 
+def test_a_name_with_a_subtitle_is_known_by_either_half():
+    listing = Listing("Ada hat an 2 Studienprojekten gearbeitet",
+                      ("Graphanalyse einer Redaktion: 20 Minuten 2020–2024", "Fourier Analysis"))
+    for called in ("die Graphanalyse einer Redaktion", "20 Minuten 2020–2024", "die Analyse von 20 Minuten"):
+        assert in_words_of([listing], f"Ada hat an 2 Studienprojekten gearbeitet, darunter {called}.", CORPUS) == (
+            "Ada hat an 2 Studienprojekten gearbeitet, darunter Graphanalyse einer Redaktion: 20 Minuten 2020–2024.")
+
+
 @pytest.mark.parametrize("question,shortened", [
     ("Wie viele Skills hat Ada auf dem Niveau Expert?", True),
     ("Gib mir bitte schon mal einen Überblick: welche Skills beherrscht sie im Betrieb?", True),

@@ -51,7 +51,8 @@ CREATE TYPE skill_category AS ENUM (
     'Design',
     'Testing',
     'Tools',
-    'Soft Skills'
+    'Soft Skills',
+    'Machine Learning'
 );
 
 -- Education Degree Type

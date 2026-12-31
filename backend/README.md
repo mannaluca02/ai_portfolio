@@ -101,6 +101,13 @@ CREATE EXTENSION IF NOT EXISTS vector;
 python scripts/generate_embeddings.py
 ```
 
+After a change to the content, only the changed rows need a new embedding. `--dry-run` lists them and writes nothing:
+
+```bash
+python scripts/generate_embeddings.py --slug contact skill-python --dry-run
+python scripts/generate_embeddings.py --slug contact skill-python
+```
+
 ## Backend Starten - Schnellanleitung
 
 ### Methode 1: Mit Start-Skript (Empfohlen)

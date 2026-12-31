@@ -229,6 +229,24 @@ def test_a_state_a_level_and_working_alone_are_statements_of_their_own_kind(lang
     assert not any(p.kind == "statement" for p in skill)
 
 
+@pytest.mark.parametrize("table,language,end,expected", [
+    ("work_experiences", "de", date(2024, 8, 9),
+     {"arbeitet nicht mehr bei Novartis", "arbeitet seit 2024-08-09 nicht mehr bei Novartis"}),
+    ("work_experiences", "en", date(2024, 8, 9),
+     {"no longer works at Novartis", "has not worked at Novartis since 2024-08-09"}),
+    ("work_experiences", "de", None, {"arbeitet noch bei Novartis"}),
+    ("work_experiences", "en", None, {"still works at Novartis"}),
+    ("education", "de", date(2024, 8, 9),
+     {"Ausbildung bei Novartis abgeschlossen", "Ausbildung bei Novartis am 2024-08-09 abgeschlossen"}),
+    ("education", "en", None, {"education at Novartis not finished yet"}),
+])
+def test_a_sentence_says_whether_a_job_or_an_education_is_over(table, language, end, expected):
+    """"Supporter, Novartis, Basel, beendet" is too far from "arbeitet nicht mehr bei Novartis"."""
+    place = {"work_experiences": "company", "education": "institution"}[table]
+    found = passages(table, {place: "Novartis", "start_date": date(2020, 8, 10), "end_date": end}, language)
+    assert expected == {p.text for p in found if p.kind == "state" and ("bei " in p.text or " at " in p.text)}
+
+
 def test_an_expired_certificate_has_a_state():
     found = passages("certificates", {"name": "ITIL", "expiration_date": date(2026, 3, 3)})
     assert Passage("state", "expiration date: 2026-03-03 (abgelaufen)") in found

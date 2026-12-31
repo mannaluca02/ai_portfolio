@@ -1,6 +1,6 @@
 {
   "review_date": "2026-12-31",
-  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out. The three overviews are no rows but computed from the tables named in computed_from.",
+  "scope": "Selected public API records reviewed to label evaluation questions, including every source cited by the twelve verbatim production-log questions. Not the whole DB. Spoken languages added 2026-09-13 from the owner's own statement. Phone deliberately excluded. Two projects and three certificates added 2026-12-31 for the yes/no questions; certificate numbers and links left out. The three overviews are no rows but computed from the tables named in computed_from. After migration_13_cv_facts.sql: the changed rows and two new projects are shown as that file writes them. The job and the skill of migration_14_job_and_ml_skills.sql are listed without the values that are still open there.",
   "urls": [
     "https://www.lucamanna.ch/api/projects",
     "https://www.lucamanna.ch/api/work-experiences",
@@ -16,7 +16,7 @@
       "name": "PostFinance Horizons",
       "description": "In drei Tagen am Hackathon BärnHäckt 2026 im Viererteam entstanden, PostFinance-Challenge \"Beyond the List\". Mein Beitrag waren die Zukunftsprognose und der Chat-Assistent \"Future Me\". Die Prognose erkennt wiederkehrende Zahlungen über eine transparente Heuristik (Händler, Kategorie, Median der Abstände) und rechnet die Liquidität fort; Szenarien wie Abo kündigen liefern Baseline und Simulation in einer Antwort. Leitprinzip des Assistenten: das Sprachmodell rechnet nie. Zwei getrennte LLM-Calls übernehmen nur Intent-Extraktion und Formulierung, alle Zahlen kommen deterministisch aus dem Forecast-Service, ein Timeout ergibt 504 statt einer erfundenen Antwort. Backend: FastAPI mit handgeschriebenem OData-v4-Layer, Docker, Pytest-Suite.",
       "project_type": "Hackathon",
-      "featured": true,
+      "featured": false,
       "start_date": "2026-08-21",
       "end_date": "2026-08-23",
       "project_url": null,
@@ -61,7 +61,7 @@
       "name": "CNN Hyperparameter Tuning",
       "description": "Systematisches Hyperparameter-Tuning eines CNN auf dem Intel Image Classification Dataset (6 Klassen, rund 14'000 Trainingsbilder). Phase 1: eigenes Basismodell, Lernraten- und Batch-Size-Tuning, 5-fach-Kreuzvalidierung für den statistischen Fehler, Kanalstatistiken nur auf dem Trainings-Split gegen Leakage. Phase 2: elf Hypothesen einzeln getestet, je als eigener W&B-Report dokumentiert, von Modelltiefe über Dropout und BatchNorm bis Transfer Learning. Nicht alle bestätigten sich, 5x5-Kernel und Average Pooling lagen unter der Baseline. Die sieben wirksamen Techniken wurden kombiniert und per 48-stündigem W&B-Sweep abgestimmt: 89.20 Prozent Test-Accuracy gegenüber 84.89 Prozent Baseline.",
       "project_type": "Academic",
-      "featured": true,
+      "featured": false,
       "start_date": "2026-03-17",
       "end_date": "2026-06-03",
       "project_url": null,
@@ -121,11 +121,10 @@
         "pgvector",
         "Supabase",
         "bge-m3 (BAAI)",
-        "OpenAI GPT-3.5 Turbo",
+        "OpenAI API",
         "Sentence Transformers",
         "Vercel",
-        "GitHub",
-        "slowapi"
+        "GitHub"
       ],
       "your_role": "Full-Stack Developer & ML Engineer",
       "team_size": 1,
@@ -142,16 +141,17 @@
       "table": "work_experiences",
       "id": 1,
       "company": "Novartis Pharma AG",
-      "position": "IT-Supporter / ICT-Supporter",
+      "position": "Betriebsinformatiker (EFZ-Lehre)",
       "location": "Basel, Schweiz",
       "employment_type": "Vollzeit",
       "start_date": "2020-08-10",
       "end_date": "2024-08-09",
       "description": "Lehrstelle als Betriebsinformatiker EFZ bei Novartis. Einsatz in verschiedenen Abteilungen, darunter Second Level Support mit Analyse und Bearbeitung technischer Anfragen, Database Management & Automation mit Verwaltung von Datenbanken und Entwicklung von Automatisierungsskripten sowie Development mit Mitarbeit an internen Softwareprojekten und Umsetzung kleinerer Funktionen.",
       "responsibilities": [
-        "Migration von Windows 7 auf Windows 10 innerhalb der bestehenden IT-Infrastruktur",
-        "Isolierung und Integration älterer Windows-Systeme, die an Laborinstrumente gebunden sind, um deren Erreichbarkeit ausserhalb des Netzwerks sicherzustellen",
-        "Entwicklung und automatisiertes Testen von Python-Skripten zur SOLR-Datenbank-Indexierung mit separaten Produktiv- und Entwicklungsinstanzen",
+        "Python-Automatisierung zur Indexierung von 50 Mio. Dokumenten in Apache Solr",
+        "Zero-Downtime-Pipeline: erkennt neue Daten im Bucket automatisch, indexiert die Cores neu, testet automatisiert und tauscht erst danach Dev- und Prod-Core",
+        "Isolierung und Integration älterer Windows-Systeme, die an Laborinstrumente gebunden sind, in regulierter Pharmaumgebung, um deren Erreichbarkeit ausserhalb des Netzwerks sicherzustellen",
+        "Migration von 100 Arbeitsplätzen und Umstellung von Windows 7 auf Windows 10 innerhalb der bestehenden IT-Infrastruktur",
         "Interne Webentwicklung und Anpassung bestehender interner Tools"
       ],
       "technologies": [
@@ -162,7 +162,7 @@
         "IPv4",
         "IPv6",
         "MAC-Adressen",
-        "GITLAB"
+        "GitLab"
       ],
       "slug": "work-novartis-ag-2020",
       "section": "experience",
@@ -208,11 +208,13 @@
       "location": "Windisch, Schweiz",
       "start_date": "2024-09-09",
       "end_date": null,
-      "grade": null,
-      "description": "Bachelorstudium mit Schwerpunkt auf Datenanalyse, Machine Learning, Statistik und Softwareentwicklung. Kombination aus theoretischen Grundlagen und praxisorientierten Projekten in den Bereichen KI, Datenmanagement und angewandter Informatik.",
+      "grade": "5.4",
+      "description": "Bachelorstudium mit Schwerpunkt auf Datenanalyse, Machine Learning, Statistik und Softwareentwicklung. Kombination aus theoretischen Grundlagen und praxisorientierten Projekten in den Bereichen KI, Datenmanagement und angewandter Informatik. Abschluss voraussichtlich im Januar 2028.",
       "achievements": [
-        "Rang 9 von 97 im Leistungsranking des Studiengangs",
-        "Vertiefung in Machine Learning, Datenanalyse und Programmierung"
+        "Rang 9 von 97 im Leistungsranking des Studiengangs (Studierende ab dem 3. Semester)",
+        "Notenschnitt 5.4 von 6.0",
+        "Vertiefung in Machine Learning, Datenanalyse und Programmierung",
+        "Relevante Kurse: Machine Learning, Angewandtes Machine Learning, Deep Learning, Bild- und Signalverarbeitung, Wahrscheinlichkeitsrechnen, Regression, Lineare Algebra, Analysis"
       ],
       "slug": "edu-bsc-data-science-fhnw",
       "section": "education",
@@ -251,7 +253,7 @@
       "city": "Basel",
       "country": "Schweiz",
       "postal_code": null,
-      "availability": "Verfügbar für neue Projekte :)",
+      "availability": "Offen für Praktika und Werkstudentenstellen in Data Science und Machine Learning.",
       "bio": "Ich bin Luca – Data Science ist mein Werkzeug, um Strukturen im Chaos zu erkennen.\nModelle zu entwickeln bedeutet für mich, Denken in Logik zu übersetzen.\nIch arbeite gern präzise, rechne lieber als ich rede, und strebe immer nach der besten Lösung.\nInnovation und Effizienz treiben mich an – nicht leere Schlagworte.\nMein Ziel: Systeme zu bauen, die lernen, sich selbst zu verbessern.\n",
       "slug": "contact",
       "section": "contact",
@@ -425,7 +427,7 @@
       "id": 2,
       "name": "Englisch",
       "level": "B2 (Cambridge English: First)",
-      "description": "Englisch auf Niveau B2 des Gemeinsamen Europaeischen Referenzrahmens, belegt durch das Zertifikat Cambridge English: First (FCE).",
+      "description": "Englisch auf Niveau B2 des Gemeinsamen Europäischen Referenzrahmens, belegt durch das Zertifikat Cambridge English: First (FCE).",
       "slug": "lang-englisch",
       "section": "skills",
       "anchor": "englisch",
@@ -511,7 +513,7 @@
       "table": "certificates",
       "id": 3,
       "name": "Cambridge English: First (FCE)",
-      "issuing_organization": "Cambridge University Press & Assessment',\n",
+      "issuing_organization": "Cambridge University Press & Assessment",
       "issue_date": "2024-01-13",
       "expiration_date": null,
       "description": "Englischzertifikat auf Niveau B2 des Gemeinsamen Europäischen Referenzrahmens (GER). Beinhaltet Kompetenzen in Reading, Writing, Listening, Speaking und Use of English mit einem Gesamtscore von 178 (Grade B). Nachweis der Fähigkeit, in beruflichen und akademischen Kontexten sicher auf Englisch zu kommunizieren.",
@@ -562,6 +564,100 @@
       "anchor": "typescript",
       "created_at": "2025-10-10T19:02:26.486173",
       "updated_at": "2026-09-12T22:29:51.241636"
+    },
+    {
+      "table": "projects",
+      "name": "LLM gegen Machine Learning: Liquiditätsprognose für Bankkonten",
+      "description": "Kann ein Sprachmodell Kontostände prognostizieren? Im Herbst 2026 im Zweierteam an der FHNW untersucht. Mein Beitrag waren das Hauptmodell, der Versuch mit dem LLM und der Schlussvergleich. Auf 200 Testfällen war das LLM nicht genauer als mein Gradient-Boosting-Modell. Sein 80-Prozent-Band enthielt nur 17 Prozent der tatsächlichen Kontostände. Das Hauptmodell ist ein globales Quantilmodell in scikit-learn. Auf allen Testdaten liegt sein Fehler bei 30 Tagen Prognosehorizont 49 Prozent unter dem der regelbasierten Prognose.",
+      "project_type": "Academic",
+      "featured": false,
+      "start_date": null,
+      "end_date": null,
+      "project_url": null,
+      "github_url": null,
+      "demo_url": null,
+      "technologies": [
+        "Python",
+        "scikit-learn",
+        "OpenAI API",
+        "Chronos-Bolt",
+        "pandas"
+      ],
+      "your_role": "Hauptmodell, LLM-Versuch & Schlussvergleich",
+      "team_size": 2,
+      "client_company": null,
+      "image_urls": null,
+      "display_order": 1,
+      "slug": "project-liquidity-forecast-llm",
+      "section": "projects",
+      "anchor": "liquidity-forecast-llm"
+    },
+    {
+      "table": "projects",
+      "name": "Interaktives Dashboard: Verkehrsunfälle in der Schweiz",
+      "description": "Das Dashboard umfasst 267'761 Verkehrsunfälle in der Schweiz. Sie lassen sich über Karte, Zeit und Filter erkunden. Von Juli bis Dezember 2026 an der FHNW allein umgesetzt. Die Arbeit reichte von der Datenpipeline in Python bis zum Frontend mit D3.js. Danach mit fünf Personen getestet und nach ihrem Feedback überarbeitet. Das Dashboard ist öffentlich erreichbar.",
+      "project_type": "Academic",
+      "featured": false,
+      "start_date": null,
+      "end_date": null,
+      "project_url": "https://swiss-roads-dashboard.vercel.app",
+      "github_url": null,
+      "demo_url": null,
+      "technologies": [
+        "D3.js",
+        "JavaScript",
+        "Python",
+        "Altair"
+      ],
+      "your_role": "Datenpipeline & Frontend",
+      "team_size": 1,
+      "client_company": null,
+      "image_urls": null,
+      "display_order": 2,
+      "slug": "project-swiss-roads-dashboard",
+      "section": "projects",
+      "anchor": "swiss-roads-dashboard"
+    },
+    {
+      "table": "work_experiences",
+      "company": "Fundyour.club GmbH",
+      "position": "Co-Founder & Geschäftsführer",
+      "location": "Basel, Schweiz",
+      "end_date": null,
+      "description": "SaaS-Plattform für produktbasierte Vereinsfinanzierung, live unter fundyour.club. Verantwortung von Anfang bis Ende: vom Datenmodell über RESTful APIs bis zum Deployment.",
+      "responsibilities": [
+        "Aufbau und Betrieb der SaaS-Plattform",
+        "Entwurf des relationalen Datenbankschemas, der SQL-Views und der Stored Procedures in MySQL",
+        "Datenmodellierung und Analyse von Nutzer- und Transaktionsdaten für Produktentscheidungen"
+      ],
+      "technologies": [
+        "Next.js 14",
+        "TypeScript",
+        "PHP",
+        "MySQL",
+        "Python"
+      ],
+      "company_logo_url": null,
+      "slug": "work-fundyour-club-2024",
+      "section": "experience",
+      "anchor": "fundyour-club-2024",
+      "open_in_migration_14": [
+        "employment_type",
+        "start_date"
+      ]
+    },
+    {
+      "table": "skills",
+      "name": "PyTorch",
+      "category": "Machine Learning",
+      "description": "Framework für Deep Learning. Eingesetzt für ein Diffusionsmodell von Grund auf (DDPM) und für die Bildklassifikation mit CNNs.",
+      "slug": "skill-pytorch",
+      "section": "skills",
+      "anchor": "pytorch",
+      "open_in_migration_14": [
+        "skill_level",
+        "years_of_experience"
+      ]
     },
     {
       "table": "overview",

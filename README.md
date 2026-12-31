@@ -91,6 +91,8 @@ cp .env.example .env
 
 # Embeddings generieren (Initialisierung der DB)
 python scripts/generate_embeddings.py
+# Später nur für geänderte Einträge, mit --dry-run zuerst nur anzeigen:
+# python scripts/generate_embeddings.py --slug contact skill-python --dry-run
 
 # Server starten
 ./start_local.sh
