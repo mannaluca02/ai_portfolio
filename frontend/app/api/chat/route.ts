@@ -2,6 +2,16 @@ import { NextResponse } from 'next/server'
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000'
 
+/**
+ * Whose limit a question counts against. Vercel sets x-real-ip itself, whatever the
+ * visitor sends. The backend is public and believes it only together with the secret.
+ */
+function visitorHeaders(request: Request): Record<string, string> {
+  const secret = process.env.CHAT_PROXY_SECRET
+  const address = request.headers.get('x-real-ip')
+  return secret && address ? { 'X-Chat-Proxy-Secret': secret, 'X-Chat-Visitor-IP': address } : {}
+}
+
 export async function POST(request: Request) {
   let body: unknown
   try {
@@ -18,7 +28,7 @@ export async function POST(request: Request) {
   try {
     const response = await fetch(`${BACKEND_URL}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...visitorHeaders(request) },
       body: JSON.stringify(body),
       signal: controller.signal,
       cache: 'no-store',

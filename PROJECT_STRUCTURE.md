@@ -296,6 +296,7 @@ ai_portfolio/
 ```env
 NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
+CHAT_PROXY_SECRET=...           # gleicher Wert wie im Backend, ohne NEXT_PUBLIC_
 ```
 
 ### Backend (.env)
@@ -303,8 +304,12 @@ NEXT_PUBLIC_SITE_URL=http://localhost:3000
 DATABASE_URL=postgresql://user:password@host:5432/database
 OPENAI_API_KEY=sk-...
 BGE_MODEL_PATH=./app/ml_models/bge-m3
-RATE_LIMIT_NATURAL_MODE=10
-RATE_LIMIT_LISTEN_MODE=40
+RATE_LIMIT_NATURAL_DAILY=50
+RATE_LIMIT_NATURAL_MONTHLY=400
+RATE_LIMIT_NATURAL_TOTAL_DAILY=500
+RATE_LIMIT_LISTEN_DAILY=40
+RATE_LIMIT_LISTEN_MONTHLY=200
+CHAT_PROXY_SECRET=...           # gleicher Wert wie im Frontend
 CORS_ORIGINS=http://localhost:3000,https://portfolio.com
 ```
 

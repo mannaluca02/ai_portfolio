@@ -57,6 +57,7 @@ app.add_middleware(
         "natural": {
             "daily": settings.RATE_LIMIT_NATURAL_DAILY,
             "monthly": settings.RATE_LIMIT_NATURAL_MONTHLY,
+            "total_daily": settings.RATE_LIMIT_NATURAL_TOTAL_DAILY,
         },
         "listen": {
             "daily": settings.RATE_LIMIT_LISTEN_DAILY,

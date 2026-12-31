@@ -42,10 +42,16 @@ class Settings(BaseSettings):
     # 20 per day per IP cut off real visitors on a public portfolio.
     RATE_LIMIT_NATURAL_DAILY: int = 50  # Max requests per day per IP
     RATE_LIMIT_NATURAL_MONTHLY: int = 400  # Max requests per month per IP
+    # All visitors together. Caps the bill, however many addresses somebody has.
+    RATE_LIMIT_NATURAL_TOTAL_DAILY: int = 500
 
     # Listen Mode (search-only, no LLM)
     RATE_LIMIT_LISTEN_DAILY: int = 40  # Max requests per day per IP
     RATE_LIMIT_LISTEN_MONTHLY: int = 200  # Max requests per month per IP
+
+    # The same value as in Vercel. With it the Next.js proxy proves that a question is
+    # passed on by it, and the limits count for each visitor. Empty: for all together.
+    CHAT_PROXY_SECRET: str = ""
 
     # CORS
     CORS_ORIGINS: str = "http://localhost:3000"

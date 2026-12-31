@@ -2,6 +2,7 @@
 Rate Limiting Middleware
 Simple in-memory rate limiter for API endpoints
 """
+import hmac
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -10,7 +11,12 @@ from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
+
+# Whose address is unknown or cannot be believed counts together under this key.
+SHARED_COUNTER = "shared"
 
 
 class RateLimitExceeded(HTTPException):
@@ -218,7 +224,8 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
     """
     Advanced rate limiter with daily and monthly limits per IP and mode.
 
-    Tracks requests per IP per chat mode with both daily and monthly caps.
+    Tracks requests per IP per chat mode with both daily and monthly caps, and a
+    daily cap for all visitors together where a mode has one.
     Resets counters automatically at the start of each day/month.
     """
 
@@ -232,9 +239,10 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
 
         Args:
             app: FastAPI application
-            mode_limits: Dict mapping mode to {'daily': N, 'monthly': M}
+            mode_limits: Dict mapping mode to {'daily': N, 'monthly': M} per IP and,
+                optionally, 'total_daily' for all visitors together
                 Example: {
-                    'natural': {'daily': 20, 'monthly': 100},
+                    'natural': {'daily': 50, 'monthly': 400, 'total_daily': 500},
                     'listen': {'daily': 40, 'monthly': 200}
                 }
         """
@@ -250,7 +258,13 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
             })
         )
 
+        # {mode: {'count': int, 'reset_time': datetime}}
+        self.totals: dict[str, dict] = {}
+        self.next_cleanup = self._get_next_day_reset()
+
         logger.info(f"Daily/Monthly rate limiter initialized with limits: {mode_limits}")
+        if not settings.CHAT_PROXY_SECRET:
+            logger.warning("CHAT_PROXY_SECRET is not set, so all visitors share one counter")
 
     def _get_next_day_reset(self) -> datetime:
         """Get the next day reset time (midnight)"""
@@ -270,6 +284,15 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         """Process request with daily/monthly rate limiting"""
 
+        # Every request passes here, so the daily health check alone keeps the promise
+        # of the privacy page to forget addresses.
+        if datetime.now().astimezone() >= self.next_cleanup:
+            self.cleanup_old_entries()
+            self.next_cleanup = self._get_next_day_reset()
+
+        # Not request.url.path: that one is built from the Host header, which the caller chooses.
+        path = request.scope["path"]
+
         # Skip rate limiting for non-chat endpoints
         skip_paths = [
             "/api/health", "/", "/docs", "/redoc", "/openapi.json",
@@ -277,11 +300,11 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
             "/api/projects", "/api/skills", "/api/certificates", "/api/education",
             "/api/chat/modes"  # Allow mode info endpoint
         ]
-        if request.url.path in skip_paths:
+        if path in skip_paths:
             return await call_next(request)
 
         # Only apply to chat endpoint
-        if not request.url.path.startswith("/api/chat"):
+        if not path.startswith("/api/chat"):
             return await call_next(request)
 
         # Get client IP
@@ -295,15 +318,11 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
             daily_limit = self.mode_limits.get(mode, {}).get('daily', 0)
             monthly_limit = self.mode_limits.get(mode, {}).get('monthly', 0)
 
-            logger.warning(
-                f"Rate limit exceeded for IP {client_ip} in {mode} mode. "
-                f"Limits: {daily_limit}/day, {monthly_limit}/month"
-            )
-
             usage = self.usage[client_ip][mode]
             resets = [usage[period]['reset_time'] for period in ('daily', 'monthly')
                       if usage[period]['count'] >= self.mode_limits[mode][period]]
-            retry_after = max(1, int((max(resets) - datetime.now().astimezone()).total_seconds()) + 1)
+            reset = max(resets, default=self._total(mode)['reset_time'])
+            retry_after = max(1, int((reset - datetime.now().astimezone()).total_seconds()) + 1)
             # Middleware sits outside FastAPI's HTTPException handler.
             return JSONResponse(
                 {"error": "RateLimitExceeded", "message": "Chat limit reached.",
@@ -348,9 +367,18 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
             logger.warning(f"Failed to extract mode from request: {e}", exc_info=True)
             return 'natural'  # Default to natural on error
 
+    def _total(self, mode: str) -> dict:
+        """What all visitors together have asked today in this mode"""
+        total = self.totals.get(mode)
+        if total is None or datetime.now().astimezone() >= total['reset_time']:
+            total = self.totals[mode] = {'count': 0, 'reset_time': self._get_next_day_reset()}
+        return total
+
     def _check_rate_limit(self, client_ip: str, mode: str) -> bool:
         """
         Check if request is allowed based on daily and monthly limits
+
+        The log never names the visitor: it outlives the counters in memory.
 
         Args:
             client_ip: Client IP address
@@ -388,19 +416,26 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
 
         # Check if either limit is exceeded
         if usage['daily']['count'] >= daily_limit:
-            logger.info(f"Daily limit exceeded for {client_ip} in {mode} mode: {usage['daily']['count']}/{daily_limit}")
+            logger.info(f"A visitor reached the daily limit in {mode} mode: {daily_limit}")
             return False
 
         if usage['monthly']['count'] >= monthly_limit:
-            logger.info(f"Monthly limit exceeded for {client_ip} in {mode} mode: {usage['monthly']['count']}/{monthly_limit}")
+            logger.info(f"A visitor reached the monthly limit in {mode} mode: {monthly_limit}")
+            return False
+
+        total = self._total(mode)
+        total_limit = self.mode_limits[mode].get('total_daily')
+        if total_limit is not None and total['count'] >= total_limit:
+            logger.warning(f"All visitors together reached the daily limit in {mode} mode: {total_limit}")
             return False
 
         # Increment counters
+        total['count'] += 1
         usage['daily']['count'] += 1
         usage['monthly']['count'] += 1
 
         logger.debug(
-            f"Rate limit check passed for {client_ip} in {mode} mode. "
+            f"Rate limit check passed in {mode} mode. "
             f"Daily: {usage['daily']['count']}/{daily_limit}, "
             f"Monthly: {usage['monthly']['count']}/{monthly_limit}"
         )
@@ -409,7 +444,12 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
 
     def _get_client_ip(self, request: Request) -> str:
         """
-        Get client IP address from request
+        Get the address of the visitor, or the shared counter
+
+        This backend is public, and anybody can call it with any header. Only the
+        Next.js proxy (frontend/app/api/chat/route.ts) knows the secret, and Vercel
+        tells it who the visitor is. Whoever calls without it gets no counter of
+        their own, because otherwise a new made-up address would be a new limit.
 
         Args:
             request: FastAPI request
@@ -417,38 +457,25 @@ class DailyMonthlyRateLimiter(BaseHTTPMiddleware):
         Returns:
             str: Client IP address
         """
-        # Check X-Forwarded-For header (for proxies)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
+        # A value pasted into a dashboard easily ends with a line break.
+        expected = settings.CHAT_PROXY_SECRET.strip()
+        if not expected:
+            return SHARED_COUNTER
+        given = request.headers.get("X-Chat-Proxy-Secret", "")
+        # As bytes, because comparing text fails for anything but ASCII.
+        if not hmac.compare_digest(given.encode(), expected.encode()):
+            logger.warning("X-Chat-Proxy-Secret is missing or wrong. "
+                           "CHAT_PROXY_SECRET has to be the same in Vercel and here")
+            return SHARED_COUNTER
+        return request.headers.get("X-Chat-Visitor-IP") or SHARED_COUNTER
 
-        # Check X-Real-IP header
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip
-
-        # Fallback to direct IP
-        return request.client.host if request.client else "unknown"
-
-    def cleanup_old_entries(self, max_age_days: int = 60):
-        """
-        Cleanup old entries from usage tracking
-
-        Args:
-            max_age_days: Maximum age in days before cleanup
-        """
+    def cleanup_old_entries(self):
+        """Forget every IP whose month is over"""
         now = datetime.now().astimezone()
-        cutoff = now - timedelta(days=max_age_days)
-
-        old_ips = []
-        for ip, modes in self.usage.items():
-            # Check if all modes for this IP are old
-            all_old = all(
-                mode_data['monthly']['reset_time'] < cutoff
-                for mode_data in modes.values()
-            )
-            if all_old:
-                old_ips.append(ip)
+        old_ips = [
+            ip for ip, modes in self.usage.items()
+            if all(usage['monthly']['reset_time'] <= now for usage in modes.values())
+        ]
 
         for ip in old_ips:
             del self.usage[ip]

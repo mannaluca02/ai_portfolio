@@ -135,7 +135,7 @@
     "toggleMenu": "Toggle menu"
   },
   "ChatbotWidget": {
-    "limit": "Dein Chat-Limit ist erreicht. Bitte versuche es später erneut.",
+    "limit": "Das Chat-Limit ist erreicht. Bitte versuche es später erneut.",
     "busy": "Der Chat ist gerade ausgelastet. Bitte versuche es in Kürze erneut.",
     "timeout": "Die Anfrage dauert zu lange. Bitte versuche es erneut.",
     "unavailable": "Der Chat ist gerade nicht verfügbar. Bitte versuche es später erneut.",

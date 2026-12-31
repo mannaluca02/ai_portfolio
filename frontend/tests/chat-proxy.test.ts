@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { POST } from '@/app/api/chat/route'
 
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers() })
 const request = () => new Request('http://localhost/api/chat', { method: 'POST', body: JSON.stringify({ message: 'Python?' }) })
 
 it('preserves rate limits and retry headers', async () => {
@@ -56,4 +56,36 @@ it('forwards caller cancellation to the upstream request', async () => {
   }))
   expect(result.status).toBe(504)
   expect(upstream.mock.calls[0][1].signal.aborted).toBe(true)
+})
+
+/** What the backend receives when a visitor sends these headers. */
+async function passedOn(headers: Record<string, string>, secret: string) {
+  vi.stubEnv('CHAT_PROXY_SECRET', secret)
+  const upstream = vi.fn().mockResolvedValue(Response.json({}))
+  vi.stubGlobal('fetch', upstream)
+  await POST(new Request('http://localhost/api/chat', { method: 'POST', body: '{}', headers }))
+  return new Headers(upstream.mock.calls[0][1].headers)
+}
+
+it('tells the backend which visitor asks, and proves that it is the proxy', async () => {
+  const headers = await passedOn({ 'x-real-ip': '203.0.113.7' }, 'a-shared-secret\n')
+  expect(headers.get('x-chat-visitor-ip')).toBe('203.0.113.7')
+  expect(headers.get('x-chat-proxy-secret')).toBe('a-shared-secret')
+})
+
+it.each([
+  ['the secret is not configured', { 'x-real-ip': '203.0.113.7' }, ''],
+  ['the address is unknown', {}, 'a-shared-secret'],
+])('sends neither header while %s', async (_, given, secret) => {
+  const headers = await passedOn(given, secret)
+  expect(headers.has('x-chat-visitor-ip')).toBe(false)
+  expect(headers.has('x-chat-proxy-secret')).toBe(false)
+})
+
+it('never passes on an address or a secret that the visitor made up', async () => {
+  const headers = await passedOn({
+    'x-real-ip': '203.0.113.7', 'x-chat-visitor-ip': '198.51.100.1', 'x-chat-proxy-secret': 'guessed',
+  }, 'a-shared-secret')
+  expect(headers.get('x-chat-visitor-ip')).toBe('203.0.113.7')
+  expect(headers.get('x-chat-proxy-secret')).toBe('a-shared-secret')
 })

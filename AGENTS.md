@@ -161,6 +161,7 @@ psql -f backend/database/supabase-script.sql
 
 - 50 requests per day per IP
 - 400 requests per month per IP
+- 500 requests per day for all visitors together, which caps the bill
 - ~2.8-3.2s response time
 - Token Limit: Max 500 tokens per LLM response (JSON included)
 
@@ -176,6 +177,12 @@ psql -f backend/database/supabase-script.sql
 - Uses `DailyMonthlyRateLimiter` class with automatic counter resets
 - Rate limit headers included in API responses: `X-RateLimit-Daily-Remaining`, `X-RateLimit-Monthly-Remaining`
 - Tracks usage per IP address and per chat mode independently
+- The visitor's address comes from the Next.js proxy (`frontend/app/api/chat/route.ts`)
+  and is only believed together with `CHAT_PROXY_SECRET`. The backend is public, so
+  everybody without the secret counts together, or a made-up address would be a new limit
+- Addresses stay in memory only, never in the log, and are forgotten when the month is
+  over. The privacy page (`frontend/app/[locale]/datenschutz/page.tsx`) promises this and
+  names the limits, so change it together with them
 
 ## Key Technologies
 
@@ -235,8 +242,11 @@ Backend configuration is managed via `app/config.py` using Pydantic settings. Ke
 - `BGE_MODEL_PATH`: Path to bge-m3 model (default: `./app/ml_models/bge-m3`)
 - `RATE_LIMIT_NATURAL_DAILY`: Daily limit for natural mode (default: 50)
 - `RATE_LIMIT_NATURAL_MONTHLY`: Monthly limit for natural mode (default: 400)
+- `RATE_LIMIT_NATURAL_TOTAL_DAILY`: Daily limit for all visitors together (default: 500)
 - `RATE_LIMIT_LISTEN_DAILY`: Daily limit for listen mode (default: 40)
 - `RATE_LIMIT_LISTEN_MONTHLY`: Monthly limit for listen mode (default: 200)
+- `CHAT_PROXY_SECRET`: The same value here and in Vercel. Without it all visitors share
+  one counter (default: empty)
 - `CORS_ORIGINS`: Comma-separated allowed origins
 
 **Note**: Rate limits are enforced per IP address and tracked separately for each chat mode. Both daily and monthly limits must be satisfied for a request to succeed.
