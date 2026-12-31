@@ -105,6 +105,9 @@ python scripts/download_model.py
 # Generate embeddings for existing database content
 python scripts/generate_embeddings.py
 
+# Only for the rows you changed. --dry-run lists them first and writes nothing
+python scripts/generate_embeddings.py --slug contact skill-python --dry-run
+
 # Run development server
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 

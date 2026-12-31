@@ -206,7 +206,7 @@ ai_portfolio/
 - **Database:** PostgreSQL mit pgvector Extension
 - **ML:** bge-m3 Embedding Model (lokaler Betrieb)
 - **LLM:** OpenAI API (`OPENAI_MODEL` in `backend/app/config.py`)
-- **Rate Limiting:** slowapi
+- **Rate Limiting:** eigene Middleware, zählt im Arbeitsspeicher (`backend/app/middleware/rate_limiter.py`)
 - **Deployment:** Railway / Render
 
 ### Database
