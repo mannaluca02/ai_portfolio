@@ -5,7 +5,7 @@ that rejects both would pass the first half of these tests just as well.
 """
 import pytest
 
-from app.services.claim_rules import Corpus, contradiction, figures
+from app.services.claim_rules import Corpus, agrees, contradiction, figures
 
 STUDIES = """institution: Fachhochschule Nordwestschweiz (FHNW)
 degree: BSc Data Science & Artificial Intelligence
@@ -38,6 +38,15 @@ years_of_experience: 3.0
 description: Einsatz im Backend und in der Datenanalyse."""
 CERTIFICATE = """name: ITIL Foundation
 expiration_date: 2026-03-03 (abgelaufen)"""
+SCHOOL = """institution: Kantonsschule Musterstadt
+degree: Berufsmaturität
+start_date: 2018-08-13
+end_date: 2020-07-03 (beendet)"""
+RUNNING_JOB = """company: Beispiel GmbH
+position: Entwickler
+start_date: 2026-05-01
+end_date: läuft noch
+description: Migration der Datenbank abgeschlossen, danach Betrieb der Plattform."""
 CONTACT = """full_name: Ada Muster
 email: ada@example.com
 age: 23 Jahre alt"""
@@ -56,6 +65,7 @@ def reason(claim, table, document, language="de"):
     ("zweiter Platz", "2. Platz"), ("im Fünferteam", "team of 5"), ("vierjährige Lehre", "4 Jahre"),
     ("dreißig Tage", "dreissig Tage"), ("ein Projekt zu dritt", "3 Personen"), ("eine Dreiergruppe", "team size: 3"),
     ("a one-person project", "team size: 1"), ("the sole developer", "team size: 1"), ("als Einziger", "team size: 1"),
+    ("seit 09/2024", "2024-09-09"), ("seit 9.2024", "September 2024"),
 ])
 def test_the_same_figure_written_differently(one, other):
     assert set().union(*figures(one)) & set().union(*figures(other))
@@ -81,6 +91,10 @@ def test_a_digit_inside_a_name_is_no_number():
     ("Ada hat Paxi allein entwickelt", "projects", PROJECT),
     ("Ada was the sole developer of Paxi", "projects", PROJECT),
     ("Das Modell ist ein Projekt zu dritt", "projects", "name: Modell\nteam_size: 1"),
+    # The 1 of a rank or a day is no team of one.
+    ("Ada hat das Modell allein gebaut", "projects", "name: Modell\ndescription: Platz 1 von 5.\nteam_size: 5"),
+    # The row has a 10, but as a day and in "Windows 10".
+    ("Ada arbeitete ab 10/2020 bei Novartis", "work_experiences", JOB),
     # 6.0 is the grade of one subject.
     ("Ada schloss mit der Gesamtnote 6.0 ab", "education", "grade: 5.0\nachievements: Abschlussnote in Mathematik 6.0"),
     ("The overall grade was 6.0", "education", "grade: 5.0\nachievements: Final grade in mathematics 6.0"),
@@ -102,6 +116,11 @@ def test_a_figure_the_row_does_not_give(claim, table, document):
     ("Ada hat in Mathematik die Note 6.0", "education", "grade: 5.0\nachievements: Abschlussnote in Mathematik 6.0"),
     ("Die Gesamtnote ist 5.0", "education", "grade: 5.0\nachievements: Abschlussnote in Mathematik 6.0"),
     ("Ada hat das Modell allein gebaut", "projects", "name: Modell\nteam_size: 1"),
+    ("Ada hat das Frontend allein gebaut", "projects", "name: X\ndescription: Frontend allein umgesetzt.\nteam_size: 5"),
+    ("Ada arbeitete ab 08/2020 bei Novartis", "work_experiences", JOB),
+    # The field counts years as well, not only the sentence about two of them.
+    ("Ada hat 6 Jahre Erfahrung mit SQL", "skills",
+     "name: SQL\nyears_of_experience: 6.0\ndescription: Davon 2 Jahre im Beruf."),
 ])
 def test_a_figure_the_row_gives(claim, table, document):
     assert reason(claim, table, document) == ""
@@ -115,6 +134,8 @@ def test_a_figure_the_row_gives(claim, table, document):
     # Named in the portfolio, but not by this row.
     ("Ada nutzte bei Paxi PyTorch", "projects", PROJECT),
     ("Ada arbeitete bei Novartis als Data Scientist", "work_experiences", JOB),
+    # Begins like a word of the row, but is a name of its own.
+    ("Ada nutzt Pythonista", "skills", SKILL),
 ])
 def test_a_name_the_row_does_not_contain(claim, table, document):
     assert reason(claim, table, document) == "name"
@@ -130,6 +151,8 @@ def test_a_name_the_row_does_not_contain(claim, table, document):
     ("Ada ist Mitgründerin und Entwicklerin", "projects", "name: Verein\nyour_role: Co-Founder & Full-Stack Developer"),
     ("Die Gesamtnote ist 5.5", "education", "degree: BSc\ngrade: 5.5"),
     ("Adas Anteil an Paxi war eine neue Variante des Modells", "projects", PROJECT),
+    # The row's own technology, in the genitive or the plural.
+    ("Ada kennt die Vorteile Angulars", "projects", PROJECT),
 ])
 def test_german_nouns_are_not_mistaken_for_names(claim, table, document):
     assert reason(claim, table, document) == ""
@@ -139,6 +162,8 @@ def test_german_nouns_are_not_mistaken_for_names(claim, table, document):
     # Every sentence starts with a capital.
     ("Begonnen hat Ada das Studium in Windisch", ""), ("Hauptsächlich studiert Ada in Windisch", ""),
     ("Roughly two years of the BSc are behind Ada", ""), ("Looking at the BSc, Ada is at FHNW", ""),
+    ("Darüber hinaus studiert Ada in Windisch", ""), ("Allerdings studiert Ada in Windisch", ""),
+    ("Dennoch studiert Ada in Windisch", ""), ("Besides, Ada is at FHNW", ""), ("Meanwhile, Ada is at FHNW", ""),
     # A name there is still a name.
     ("Google beschäftigt Ada", "name"), ("Docker nutzt Ada im Studium", "name"), ("PyTorch lernt Ada an der FHNW", "name"),
 ])
@@ -189,6 +214,25 @@ def test_a_degree_the_row_does_not_state(claim):
     ("Adas Zertifikat ist verfallen", "certificates", "name: FCE\nissue_date: 2019-06-01", "level"),
     ("Ada hat das Studium abgebrochen", "education", STUDIES, "state"),
     ("Ada has not finished the BSc yet", "education", STUDIES, ""),
+    # Plain present tense about something that is over.
+    ("Ada ist Supporter bei Novartis", "work_experiences", JOB, "state"),
+    ("Ada is an IT supporter at Novartis", "work_experiences", JOB, "state"),
+    ("Ada ist bei Novartis Supporter gewesen", "work_experiences", JOB, ""),
+    ("Novartis ist die Firma, bei der Ada vier Jahre gearbeitet hat", "work_experiences", JOB, ""),
+    ("Ada besucht die Kantonsschule Musterstadt", "education", SCHOOL, "state"),
+    ("Ada hat die Kantonsschule Musterstadt besucht", "education", SCHOOL, ""),
+    ("Ada attends the Kantonsschule Musterstadt", "education", SCHOOL, "state"),
+    ("Ada's studies at the Kantonsschule Musterstadt began in August 2018", "education", SCHOOL, ""),
+    ("Ada studiert an der Fachhochschule Nordwestschweiz", "education", STUDIES, ""),
+    ("Ada hat ein gültiges Zertifikat in ITIL Foundation", "certificates", CERTIFICATE, "state"),
+    ("Ada holds a valid ITIL Foundation certificate", "certificates", CERTIFICATE, "state"),
+    ("Ada hat kein gültiges Zertifikat in ITIL Foundation", "certificates", CERTIFICATE, ""),
+    ("Adas Zertifikat ist bis März 2026 gültig", "certificates", CERTIFICATE, ""),
+    ("Ada hat ein gültiges Zertifikat", "certificates", "name: FCE\nissue_date: 2019-06-01", ""),
+    # A task can be finished while the job goes on, if the row says so.
+    ("Ada hat die Migration der Datenbank abgeschlossen", "work_experiences", RUNNING_JOB, ""),
+    ("Ada hat den Betrieb der Plattform abgeschlossen", "work_experiences", RUNNING_JOB, "state"),
+    ("Ada hat die Arbeit bei der Beispiel GmbH beendet", "work_experiences", RUNNING_JOB, "state"),
 ])
 def test_finished_and_ongoing_are_not_confused(claim, table, document, expected):
     language = "en" if " has " in claim else "de"
@@ -203,12 +247,31 @@ def test_a_project_for_a_company_is_no_employment():
 
 def test_the_opposite_of_what_the_row_says():
     assert reason("Das Sprachmodell rechnet", "projects", PROJECT) == "opposite"
+    assert reason("Das Sprachmodell berechnet die Vorsorge", "projects", PROJECT) == "opposite"
     assert reason("Das Sprachmodell rechnet nie", "projects", PROJECT) == ""
     assert reason("Innovation treibt Ada an, rather than empty buzzwords", "contact_info",
                   "bio: Innovation drives me, not empty buzzwords", "en") == ""
     assert reason("Auf Angular wurde bewusst verzichtet", "projects", PROJECT) == ""     # left to the comparison
     # The "nie" of one sentence says nothing about the others.
     assert reason("Paxi hat ein Frontend mit Angular", "projects", PROJECT) == ""
+
+
+@pytest.mark.parametrize("claim,passage,expected", [
+    ("Paxi nutzt nicht nur Angular, sondern auch NestJS", "Angular und NestJS", True),
+    ("Paxi uses not only Angular but also NestJS", "Angular and NestJS", True),
+    ("Paxi nutzt Angular und NestJS", "nicht nur Angular, sondern auch NestJS", True),
+    ("Paxi nutzt kein Angular", "Angular und NestJS", False),
+    ("Paxi nutzt nicht nur Angular", "ohne Angular, nie mit NestJS", False),
+])
+def test_not_only_denies_nothing(claim, passage, expected):
+    assert agrees(claim, passage) is expected
+
+
+def test_a_denied_word_inside_a_longer_one_denies_nothing():
+    document = "name: X\ndescription: Kein Java. Nicht nur Skripte, auch Dienste.\ntechnologies: JavaScript"
+    assert reason("Das Projekt nutzt JavaScript", "projects", document) == ""
+    assert reason("Das Projekt nutzt Java", "projects", document) == "opposite"
+    assert reason("X umfasst Skripte", "projects", document) == ""
 
 
 @pytest.mark.parametrize("claim,table,document,language", [
@@ -238,6 +301,8 @@ def test_a_leading_role_the_row_does_not_state(claim):
 
 @pytest.mark.parametrize("claim,expected", [
     ("Ada ist unter ada@example.com erreichbar", ""),
+    ("Ada ist per E-Mail erreichbar (ada@example.com)", ""),
+    ("Ada ist per E-Mail erreichbar (ada@example.org)", "address"),
     ("Ada ist unter ada.muster@example.com erreichbar", "address"),
     ("Mehr dazu steht auf https://ada.example.com", "address"),
 ])
@@ -252,6 +317,10 @@ def test_a_user_name_must_be_the_one_in_the_row(name, expected):
     """A wrong one leads the visitor to somebody else's profile."""
     document = "platform: GitHub\nurl: https://github.com/adamuster7\nusername: adamuster7"
     assert reason(f"Auf GitHub findet man {name}", "social_links", document) == expected
+
+
+def test_a_compound_with_the_name_is_no_user_name():
+    assert reason("Paxi steht auf dem Ada-Muster-Profil", "projects", PROJECT) == ""
 
 
 def test_a_longer_address_may_be_shortened():

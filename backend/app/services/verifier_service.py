@@ -41,11 +41,10 @@ from app.services.query_service import (
     cached_subject_names,
 )
 from app.services.retriever_service import SearchResult
-from app.services.sentence_service import continues_sentence, split_sentences
+from app.services.sentence_service import split_sentences
 
 logger = logging.getLogger(__name__)
 
-CITATION = re.compile(r"\[(\d+)\]")
 # Words that only connect the owner with a skill or a project. "Luca nutzt Python"
 # says nothing beyond the name of that row, "Luca unterrichtet Python" does.
 CONNECTING_WORDS = frozenset("""
@@ -118,37 +117,27 @@ class VerifierService:
         return VerificationResult(all(detail["is_verified"] for detail in details),
                                   min(detail["similarity"] for detail in details), details)
 
-    def verify_response(self, response: str, sources: list[SearchResult], *, threshold: float | None = None,
-                        language: str = "de") -> VerificationResult:
-        """The same check for a text with [N] citations, one per sentence."""
-        if not response or not sources:
-            return VerificationResult(False, 0.0, [{"error": "Missing answer or sources"}])
-        statements = []
-        for sentence in split_sentences(response, language):
-            rows = [int(number) for number in CITATION.findall(sentence)]
-            claim = CITATION.sub("", sentence).strip(" .!?•*-\t")
-            if not rows or not claim or any(row < 1 or row > len(sources) for row in rows) or "[" in claim or "]" in claim:
-                return VerificationResult(False, 0.0, [{"error": "Invalid or missing citation"}])
-            statements.append(Statement(text=claim, sources=rows))
-        return self.verify_statements(statements, sources, threshold=threshold, language=language)
-
     @staticmethod
     def _prepare(claim: str, row: int, table: str, document: str, corpus: Corpus, language: str) -> _Check:
         reason = contradiction(claim, table, document, corpus, language)
         if reason:
             return _Check(row, reason)
-        aspects = _aspects(claim)
+        title = document_fields(document).get(TITLE_FIELDS.get(table, "name"), "")
+        # The 5 of "HTML5" is no figure and the 2026 of "BaselHack 2026" no date.
+        beyond_title = _without(claim, {title}) if title else claim
+        aspects = _aspects(beyond_title)
         shared = set(corpus.names)
         # A project or a skill is called by its name in most claims about it. That
         # name is no evidence, and it would make a false claim look close.
         if table in NAMED_TABLES:
-            title = document_fields(document).get(TITLE_FIELDS.get(table, "name"), "")
             title_words = [word.casefold() for word in WORD.findall(title)]
             if aspects or _says_more_than(title_words, claim, corpus):
                 shared |= {word + ending for word in title_words if len(word) > 2 for ending in ("", "s")}
             else:
                 aspects = aspects | {"name"}
         passages = _evidence_for(claim, table, document, aspects, language)
+        if "figure" in aspects:
+            passages = [text for text in passages if shares_a_figure(beyond_title, text)]
         return _Check(row, "" if passages else "no passage", _without(claim, shared), passages)
 
     def _compare(self, checks: list[_Check]) -> None:
@@ -173,11 +162,6 @@ class VerifierService:
         return {"sentence": statement.text, "similarity": weakest.similarity, "is_verified": is_verified,
                 "sources": sorted({row for rows in supporting for row in rows}) if is_verified else [],
                 "reason": "" if is_verified else weakest.reason or "similarity"}
-
-    # Shared with the excerpt fallback, see sentence_service. Kept as methods
-    # because tests use them.
-    _continues_sentence = staticmethod(continues_sentence)
-    _split_into_sentences = staticmethod(split_sentences)
 
 
 def _aspects(claim: str) -> frozenset[str]:
@@ -206,7 +190,7 @@ def _evidence_for(claim: str, table: str, document: str, aspects: frozenset[str]
                 texts.append(text)
     if technologies and agrees(claim, ""):
         texts.append(", ".join(technologies))
-    return [text for text in texts if shares_a_figure(claim, text)] if "figure" in aspects else texts
+    return texts
 
 
 def _without(text: str, words: set[str]) -> str:

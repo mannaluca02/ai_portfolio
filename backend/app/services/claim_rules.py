@@ -16,6 +16,10 @@ STEM_LENGTH = 6
 NEGATION = re.compile(r"\b(?:nicht|nie|niemals|nein|kein\w*|ohne|weder|anstatt|anstelle|verzicht\w*"
                       r"|not|never|no|without|cannot|neither|nor|rather than|instead of)\b|n['’]t\b", re.I)
 WITHOUT = re.compile(r"\b(?:ohne|without)\b", re.I)
+# "nicht nur Python, sondern auch SQL" denies neither.
+NOT_ONLY = re.compile(r"\b(?:nicht (?:nur|bloss)|not (?:only|just))\b", re.I)
+# What an inflected word adds: "Angulars", "Backends", "Netzen".
+ENDINGS = frozenset({"", "s", "es", "n", "en"})
 
 # ---------------------------------------------------------------- word lists
 FUNCTION_WORDS = frozenset("""
@@ -28,12 +32,17 @@ hierfür dafür dagegen neben nur noch bereits unter zwischen durch gegen ohne u
 jedes viele mehrere einige beide beiden wenn wann wie wo was wer warum weil obwohl jedoch dass ob bis ja nein hat
 habe haben hatte ist sind war waren wurde wurden wird werden kann können konnte so sehr mehr also etwa rund
 gemeinsam zusammen zuletzt zunächst anfangs inzwischen mittlerweile momentan nebenbei parallel sonst insbesondere
-dank trotz statt sowohl weder zwar denn nämlich selbst allem
+dank trotz statt sowohl weder zwar denn nämlich selbst allem darüber hinaus darunter daneben daran darauf daraus darin
+davon hierzu allerdings dennoch trotzdem hingegen immerhin besonders ausserhalb innerhalb gegenüber anhand mithilfe
+mittels aufgrund wegen vorher nachher nachdem seitdem seither bevor sobald solange sofern falls indem damals einst
+zuerst dann jetzt nun bisher bislang meist meistens oft häufig immer stets gern gerne leider konkret genau
 the a an of to for with at on and or in his her their he she it they this that these those there its i my we our
 you your yes no both each during after before through together while additionally another some other since using
 within between about into by from via per as also is was are were has have had can could will would which when
 where how why what who such only still even very more most than then so if because although however moreover
-furthermore plus among over under up down out off all any every do does did been being not
+furthermore plus among over under up down out off all any every do does did been being not meanwhile afterwards later
+earlier today now instead thus hence therefore nevertheless despite throughout outside inside across beyond once several
+many few besides overall first finally here
 """.split())
 # Ordinary nouns of a CV answer. German capitalises every noun, and a portfolio of
 # some 50 rows is not a dictionary: without this list "Jahre" looks like a name.
@@ -95,6 +104,7 @@ NUMBER_WORDS |= {"zwanzig": 20, "dreissig": 30, "vierzig": 40, "fünfzig": 50, "
 # A team of one.
 WORKED_ALONE = re.compile(r"\b(?:alleine?|im alleingang|als einzige[rn]?|einzel(?:arbeit|projekt)|alone|solo|sole"
                           r"|(?:one|single)-person|individual project|on (?:his|her) own|by (?:himself|herself))\b", re.I)
+TEAM_OF_ONE = re.compile(r"^team_size: 1$", re.M)
 MONTHS = {name: number for number, names in enumerate((
     ("januar", "january"), ("februar", "february"), ("märz", "march"), ("april",), ("mai", "may"), ("juni", "june"),
     ("juli", "july"), ("august",), ("september",), ("oktober", "october"), ("november",), ("dezember", "december"),
@@ -105,6 +115,7 @@ DATES = (
     re.compile(r"\b(?P<day>\d{1,2})\.\s?(?P<month>\d{1,2})\.\s?(?P<year>\d{4})\b"),
     re.compile(rf"\b(?P<day>\d{{1,2}})(?:\.|st|nd|rd|th)?\s+(?:of\s+)?(?P<month>{_MONTH})\b", re.I),
     re.compile(rf"\b(?P<month>{_MONTH})\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b", re.I),
+    re.compile(r"(?<![\d./])(?P<month>0?[1-9]|1[0-2])[./](?P<year>(?:19|20)\d\d)\b"),
 )
 RANK = re.compile(r"\b(?:(erste|first)|(zweite|second)|(dritte|third))[nrs]?\s+"
                   r"(?=(?:platz|rang|preis|place|prize)\b)", re.I)
@@ -117,6 +128,7 @@ FIGURE_OR_WORD = re.compile(r"\d+(?:[.,'’]\d+)*(?=(?:st|nd|rd|th)?(?!\w))|\w+"
 # The overall grade is the field of that name, "Gesamtnote 6.0" may not take that of one subject.
 OVERALL_GRADE = re.compile(r"(?:^grade:|\bgesamt(?:note|schnitt)\b|\boverall\b[^.\n]*\bgrade\b)[^\d\n]{0,20}(\d(?:[.,]\d+)?)",
                            re.I | re.M)
+YEARS_FIELD = re.compile(r"^years_of_experience: (\S+)", re.M)
 GRADE = re.compile(r"\b(?:\w*note|grade|mark)\W+(?:(?!\d)\w+\W+){0,3}?(\d(?:[.,]\d+)?)(?![\d.,]*\d)", re.I)
 RANKED = re.compile(r"\b(?:rang|platz|rank(?:ed|s)?|place)\W+(\d+)|\b(\d+)(?:\.|st|nd|rd|th)\s+(?:out\s+)?(?:of|von)\s+\d",
                     re.I)
@@ -141,15 +153,17 @@ def _with_digits(text: str) -> str:
 def figures(text: str) -> list[frozenset]:
     """Every figure of a text, each as the set of values it can mean.
 
-    A date counts as its year, its month and its day. A name with a digit such as
-    "IPv4" or "B2" counts as that name.
+    A date counts as each of the year, the month and the day it gives. A name with
+    a digit such as "IPv4" or "B2" counts as that name.
     """
     found = []
 
     def take_date(match):
         month = match["month"]
         month = int(month) if month.isdigit() else MONTHS[month.casefold()]
-        found.extend(({f"month {month}"}, {f"day {int(match['day'])}.{month}."}))
+        found.append({f"month {month}"})
+        if "day" in match.re.groupindex:
+            found.append({f"day {int(match['day'])}.{month}."})
         if "year" in match.re.groupindex:
             found.append({float(match["year"])})
         return " "
@@ -184,6 +198,9 @@ def _counted(text: str, language: str) -> dict[str, set]:
     for noun, pattern in (("overall grade", OVERALL_GRADE), ("grade", GRADE), ("rank", RANKED)):
         for match in pattern.finditer(text):
             counted.setdefault(noun, set()).update(_values(match[match.lastindex]))
+    for years in YEARS_FIELD.findall(text):
+        for noun in ("jahr", "jahre", "jahren", "year", "years"):
+            counted.setdefault(noun, set()).update(_values(years))
     text = re.sub(r"(\d)\.(?=\s)", r"\1", text)                              # "2. Platz"
     for part in re.split(r"[;!?\n]|[.,:](?=\s+[^\W\d_])", text):
         pieces = re.findall(r"\d+(?:[.,'’]\d+)*|[^\W\d_]+", part)
@@ -220,6 +237,9 @@ def _wrong_figure(claim: str, document: str, language: str) -> bool:
     known = frozenset().union(*figures(document))
     if any(not figure & known for figure in figures(claim)):
         return True
+    # Any other 1 of the row, "Platz 1 von 5", says nothing about the team.
+    if WORKED_ALONE.search(claim) and not (WORKED_ALONE.search(document) or TEAM_OF_ONE.search(document)):
+        return True
     # The figure is in the row, but it counts something else there.
     in_row = _counted(document, language)
     return any(noun in in_row and not values & in_row[noun] for noun, values in _counted(claim, language).items())
@@ -235,13 +255,11 @@ class Corpus:
 
 
 ADDRESS = re.compile(r"\S+@\S+|(?:https?://|www\.)\S+|\b(?:[\w-]+\.)+(?:com|ch|org|net|io|dev|app|ai)\b(?:/\S*)?", re.I)
-
-
 HANDLE = re.compile(r"[\w-]+")
 
 
 def _addresses(text: str) -> set[str]:
-    return {re.sub(r"^(?:https?://)?(?:www\.)?", "", address.casefold()).rstrip("/.,;:)\"'“”»")
+    return {re.sub(r"^(?:https?://)?(?:www\.)?", "", address.casefold().strip("/.,;:()<>[]\"'„“”«»"))
             for address in ADDRESS.findall(text)}
 
 
@@ -250,10 +268,10 @@ def _wrong_address(claim: str, document: str, names: frozenset[str]) -> bool:
     if any(not any(other == address or other.startswith(address + "/") for other in known)
            for address in _addresses(claim)):
         return True
-    # A user name is written like the owner's name, but it is not the name.
+    # A user name is made of the owner's name, but it is not the name. "Muster-Portfolio" is no user name.
     in_row = set(HANDLE.findall(document.casefold()))
-    return any(word not in names and word not in in_row and any(name in word for name in names)
-               for word in HANDLE.findall(ADDRESS.sub(" ", claim.casefold())))
+    return any(word.islower() and word not in names and word not in in_row and any(name in word for name in names)
+               for word in HANDLE.findall(ADDRESS.sub(" ", claim)))
 
 
 def _plain(text: str) -> str:
@@ -261,6 +279,12 @@ def _plain(text: str) -> str:
     text = re.sub(r"\bE-Mail", "Email", ADDRESS.sub(" ", text))
     text = re.sub(r"\b([BM])\.\s?Sc\b\.?", r"\1Sc", text)
     return re.sub(r"\b([A-ZÄÖÜ]{2,})s\b", r"\1", text)
+
+
+def _inflected(one: str, other: str) -> bool:
+    """One is the other with an ending: Angular and Angulars, but not Swiss and Swisscom."""
+    short, long = sorted((one, other), key=len)
+    return long.startswith(short) and long[len(short):] in ENDINGS
 
 
 def _same_word(one: str, other: str) -> bool:
@@ -283,6 +307,8 @@ def _is_foreign(word: str, known: frozenset[str], corpus: Corpus) -> bool:
     lowered = word.casefold()
     if (not word[0].isupper() or lowered in known or lowered in FUNCTION_WORDS or lowered in COMMON_WORDS
             or lowered in MONTHS or lowered in NUMBER_WORDS or lowered in corpus.names):
+        return False
+    if len(lowered) >= 4 and any(len(other) >= 4 and _inflected(lowered, other) for other in known):
         return False
     # PyTorch and ETH are names in any language, an entity names something in another row.
     if word[1:] != word[1:].lower() or lowered in corpus.entities:
@@ -332,27 +358,53 @@ SAYS_NOT_OVER = re.compile(
     rf"(?:\b(?:nicht|nie|not|never)|n['’]t)\W+(?:\w+\W+){{0,2}}?(?:{_DONE}|absolviert|beendet)\b", re.I)
 SAYS_CURRENT = re.compile(
     r"\b(?:derzeit|aktuell\w*|momentan\w*|zurzeit|gegenwärtig\w*|weiterhin|nach wie vor|immer noch|noch immer"
-    r"|(?:ist|läuft|dauert|studiert|arbeitet|besucht|gilt)\b.{0,40}\bnoch|currently|at the moment|still|ongoing|in progress)\b"
-    r"|\b(?:ist|is)\b(?!.*\b(?:bis|until)\b).*\b(?:gültig|valid)\b", re.I)
-WORKS = _words(r"arbeitet|works|(?:is|been) working")
+    r"|(?:ist|läuft|dauert|studiert|arbeitet|besucht|gilt)\b.{0,40}\bnoch|currently|at the moment|still|ongoing|in progress)\b",
+    re.I)
+VALID = _words(r"gültig(?:e[mnrs]?)?|valid")
+
+
+def _present(words: str, *past: str) -> re.Pattern:
+    """Plain present tense, but not "ist … gewesen" or "ist bis März 2026 gültig"."""
+    words_of_the_past = "|".join(("gewesen", "worden", "war", "wurde", "hatte", "bis", "was", "had", "until", *past))
+    return re.compile(rf"^(?!.*\b(?:{words_of_the_past})\b).*\b(?:{words})\b", re.I)
+
+
+PRESENT = {
+    "work_experiences": _present(r"arbeitet|works|been working|(?:ist|is)\b[^,]*\b(?:bei|at)(?! which)"),
+    # "hat … besucht" is the past as well, and "his studies" is no verb.
+    "education": _present(r"studiert|besucht|absolviert|attends|is (?:studying|attending)"
+                          r"|(?<!s )(?<!her )(?<!the )studies|(?:ist|is)\b[^,]*\bstudent(?:in)?", "hat", "has"),
+    "certificates": _present(VALID.pattern),
+}
 EMPLOYED = _words(r"arbeite\w*|gearbeitet|angestellt|beschäftigt|employed|work(?:ed|s|ing)(?! (?:on|with)\b)")
 AT_COMPANY = re.compile(r"\b(?:bei|at)\s+(?:der\s+|dem\s+|the\s+)?[A-ZÄÖÜ]")
 CLAUSE_END = re.compile(r"[,;:.!?]\s+|\s+[–—-]\s+|\n")
 
 
 def talks_about_state(claim: str) -> bool:
-    return any(pattern.search(claim) for pattern in (SAYS_OVER, SAYS_NOT_OVER, SAYS_CURRENT))
+    return any(pattern.search(claim) for pattern in (SAYS_OVER, SAYS_NOT_OVER, SAYS_CURRENT, VALID))
 
 
-def _wrong_state(claim: str, table: str, fields: dict[str, str]) -> bool:
+def _wrong_state(claim: str, table: str, fields: dict[str, str], corpus: Corpus) -> bool:
     """A finished entry described as current, or an ongoing one as finished."""
     not_over = bool(SAYS_NOT_OVER.search(claim))
     over = bool(SAYS_OVER.search(claim)) and not not_over
     state = entry_state(fields)
     if state == "over":
-        works = table == "work_experiences" and WORKS.search(claim)
-        return not over and bool(not_over or SAYS_CURRENT.search(claim) or works)
-    return state == "ongoing" and over
+        present = table in PRESENT and PRESENT[table].search(claim) and not _negates(claim)
+        return not over and bool(not_over or SAYS_CURRENT.search(claim) or present)
+    return state == "ongoing" and over and not _task_is_over(claim, fields, corpus)
+
+
+def _task_is_over(claim: str, fields: dict[str, str], corpus: Corpus) -> bool:
+    """The job goes on, but its row says "Migration der Datenbank abgeschlossen" as well."""
+    place = f"{fields.get('company', '')} {fields.get('institution', '')}"
+    return any(SAYS_OVER.search(clause) and _says_all(own_words(claim, corpus), own_words(f"{clause} {place}"))
+               for value in fields.values() for clause in CLAUSE_END.split(value))
+
+
+def _negates(text: str) -> bool:
+    return bool(NEGATION.search(NOT_ONLY.sub(" ", text)))
 
 
 def agrees(claim: str, passage: str) -> bool:
@@ -361,9 +413,9 @@ def agrees(claim: str, passage: str) -> bool:
     "mit NumPy, ohne Frameworks" also supports a positive sentence. One that says
     the opposite, "mit Frameworks", is found by _denied.
     """
-    if NEGATION.search(SAYS_NOT_OVER.sub(" ", claim)):
-        return bool(NEGATION.search(passage))
-    return not NEGATION.search(WITHOUT.sub(" ", passage))
+    if _negates(SAYS_NOT_OVER.sub(" ", claim)):
+        return _negates(passage)
+    return not _negates(WITHOUT.sub(" ", passage))
 
 
 def own_words(text: str, corpus: Corpus = Corpus()) -> list[str]:
@@ -373,11 +425,21 @@ def own_words(text: str, corpus: Corpus = Corpus()) -> list[str]:
             and not NEGATION.fullmatch(word)]
 
 
+def _stem(word: str) -> str:
+    """"rechnet", "rechnen" and "berechnet" are the same."""
+    return re.sub(r"^(?:be|ver|er|ent|zer)(?=\w{5})", "", word)[:STEM_LENGTH]
+
+
+def _says_all(words: list[str], said: list[str]) -> bool:
+    """Every one of the words is among those said, in some form."""
+    return all(any(_stem(word) == _stem(other) or _inflected(word, other) for other in said) for word in words)
+
+
 def _denied(claim: str, document: str) -> bool:
     """The row says "das Sprachmodell rechnet nie", the claim says that it does."""
-    said = claim.casefold()
-    return any((words := own_words(clause)) and all(word[:STEM_LENGTH] in said for word in words)
-               for clause in CLAUSE_END.split(document) if NEGATION.search(clause))
+    said = own_words(claim)
+    return any((words := own_words(clause)) and _says_all(words, said)
+               for clause in CLAUSE_END.split(document) if _negates(clause))
 
 
 def contradiction(claim: str, table: str, document: str, corpus: Corpus = Corpus(), language: str = "de") -> str:
@@ -391,9 +453,9 @@ def contradiction(claim: str, table: str, document: str, corpus: Corpus = Corpus
         return "figure"
     if any(said.search(plain) and not needed.search(evidence) for said, needed in NEEDED_WORDS):
         return "level"
-    if _wrong_state(claim, table, fields):
+    if _wrong_state(claim, table, fields, corpus):
         return "state"
-    if not NEGATION.search(claim):
+    if not _negates(claim):
         # A hackathon for PostFinance is no job at PostFinance.
         if (table in ("projects", "skills") and EMPLOYED.search(claim)
                 and AT_COMPANY.search(claim.replace(title, " ") if title else claim)):

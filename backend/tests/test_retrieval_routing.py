@@ -115,6 +115,16 @@ def test_an_english_question_gets_the_translated_row_as_evidence():
     assert result.content == "Apprenticeship in operational IT."
 
 
+def test_a_failing_translation_leaves_the_german_row():
+    """One missing table emptied every search in English, as if nothing were known."""
+    service = job_search([])
+    service.db.execute.return_value.mappings.side_effect = RuntimeError("no such table")
+    result = service._search_table("work_experiences", "[1,0]", 5, 0.2, service._format_work_experience, None, "en")[0]
+    assert result.title == "IT-Supporter, Novartis Pharma AG"
+    # Postgres refuses every further statement of a transaction after an error.
+    service.db.rollback.assert_called_once()
+
+
 def test_a_german_question_never_reads_the_translations():
     service = job_search([{"source_id": 7, "field": "position", "value": "IT Support Specialist"}])
     result = service._search_table("work_experiences", "[1,0]", 5, 0.2, service._format_work_experience, None)[0]

@@ -4,6 +4,7 @@ Performs semantic search across portfolio data using embeddings
 """
 
 import logging
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -245,14 +246,9 @@ class RetrieverService:
             )
 
             rows = result.fetchall()
-            if language != "de":
-                # The same translations the site shows. Without them the model had to
-                # translate, and its sentences were compared with German text.
-                rows = [SimpleNamespace(**row) for row in overlay_translations(
-                    self.db, table_name, [dict(row._mapping) for row in rows], language)]
             results = []
 
-            for row in rows:
+            for row in rows if language == "de" else self._translated(table_name, rows, language):
                 search_result = formatter(row, table_name)
                 # Evidence for the model and the verifier only. `content` stays the
                 # human-readable field, because it is shown verbatim to visitors.
@@ -265,6 +261,22 @@ class RetrieverService:
         except Exception:
             logger.exception("Failed to search %s", table_name)
             return []
+
+    def _translated(self, table_name: str, rows: Sequence[Any], language: Language) -> Sequence[Any]:
+        """The rows with the translations the site shows.
+
+        Without them the model had to translate, and its sentences were compared
+        with German text. That is still better than no row at all, so the German
+        ones stay if the translations cannot be read.
+        """
+        try:
+            return [SimpleNamespace(**row) for row in overlay_translations(
+                self.db, table_name, [dict(row._mapping) for row in rows], language)]
+        except Exception:
+            logger.exception("Failed to translate %s", table_name)
+            # Postgres refuses every further statement until then.
+            self.db.rollback()
+            return rows
 
     def _apply_mmr(
         self,

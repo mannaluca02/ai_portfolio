@@ -11,11 +11,17 @@ from app.services import verifier_service
 from app.services.chatbot_service import ChatbotService
 from app.services.generator_service import GenerationError, Statement
 from app.services.retriever_service import SearchResult
+from app.services.sentence_service import split_sentences
 from app.services.verifier_service import VerificationResult, VerifierService
 
 
 def statement(text, *numbers):
     return Statement(text=text, sources=list(numbers))
+
+
+def supported(verifier, sources, *statements, language="de"):
+    """Whether every (text, row, ...) statement is supported by the rows it names."""
+    return verifier.verify_statements([statement(*each) for each in statements], sources, language=language).is_verified
 
 
 def checked(*supported_by, similarity=0.8):
@@ -47,8 +53,7 @@ def verifier():
 
 
 def test_verifier_batches_each_text_once(verifier, sources):
-    result = verifier.verify_response("Luca nutzt Python [1]. Luca nutzt React [2].", sources)
-    assert result.is_verified
+    assert supported(verifier, sources, ("Luca nutzt Python.", 1), ("Luca nutzt React.", 2))
     verifier.embedding_service.generate_embedding.assert_not_called()
     claims = verifier.embedding_service.generate_embeddings.call_args.args[0]
     evidence = verifier.embedding_service.embed_documents.call_args.args[0]
@@ -60,20 +65,24 @@ def test_verifier_batches_each_text_once(verifier, sources):
 
 def test_evidence_is_never_re_encoded_per_request(verifier, sources):
     """Row text does not change, so only the answer's own sentences are encoded."""
-    verifier.verify_response("Luca nutzt Python [1]. Luca nutzt React [2].", sources)
+    assert supported(verifier, sources, ("Luca nutzt Python.", 1), ("Luca nutzt React.", 2))
     encoded = verifier.embedding_service.generate_embeddings.call_args.args[0]
     assert not any(source.evidence_text() in encoded for source in sources)
     assert all("Luca nutzt" in claim for claim in encoded)
 
 
-@pytest.mark.parametrize("answer", [
-    "Luca nutzt Python.", "Luca nutzt Python [9].", "Luca nutzt Python [0].",
-    "Luca nutzt Python seit 2035 [1].", "Luca nutzt Python nicht [1].",
-    "Luca arbeitet bei Google [1].", "[1]", "", "Luca ist Arzt [1].",
-    "Luca nutzt Python [1]. Er ist reich.",
+@pytest.mark.parametrize("claim", [
+    "Luca nutzt Python seit 2035.", "Luca nutzt Python nicht.", "Luca arbeitet bei Google.", "Luca ist Arzt.",
 ])
-def test_unsupported_claims_fail_even_with_high_similarity(verifier, sources, answer):
-    assert not verifier.verify_response(answer, sources).is_verified
+def test_unsupported_claims_fail_even_with_high_similarity(verifier, sources, claim):
+    assert supported(verifier, sources, ("Luca nutzt Python.", 1))
+    assert not supported(verifier, sources, (claim, 1))
+
+
+def test_a_statement_without_a_row_is_not_supported(verifier, sources):
+    assert not supported(verifier, sources, ("Luca nutzt Python.",))
+    assert not supported(verifier, [], ("Luca nutzt Python.",))
+    assert not supported(verifier, sources)
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -88,44 +97,37 @@ def test_unsupported_claims_fail_even_with_high_similarity(verifier, sources, an
     ("Luca nutzt Python [1]. Luca nutzt React [2].", 2),
 ])
 def test_german_punctuation_does_not_split_a_sentence(text, expected):
-    assert len(VerifierService._split_into_sentences(text)) == expected
+    assert len(split_sentences(text)) == expected
 
 
-def test_an_ordinal_keeps_its_citation_and_verifies(verifier, sources):
-    """This is the shape that production rejected: the split dropped the
-    citation off the first half of a single, correctly cited sentence."""
+def test_an_ordinal_does_not_cut_a_statement_in_two(verifier, sources):
+    """Production rejected this: each half was checked on its own."""
     source = sources[0]
     source.document = "name: Ranking\ndescription: Rang 9 von 97 im Leistungsranking."
-    answer = "Im Leistungsranking erreichte er den 9. Rang [1]."
-    assert verifier.verify_response(answer, [source]).is_verified
-
-
-def test_citation_does_not_have_to_be_the_final_token(verifier, sources):
-    """Correct answers were rejected over punctuation placement alone."""
-    assert verifier.verify_response("Luca nutzt [1] Python seit 2020.", sources).is_verified
+    assert supported(verifier, [source], ("Im Leistungsranking erreichte er den 9. Rang.", 1))
 
 
 def test_german_declension_no_longer_rejects_a_supported_claim(verifier, sources):
     """Evidence says "Projekt"; a claim saying "Projekten" means the same."""
-    assert verifier.verify_response("Luca nutzt Python in Projekten [1].", sources).is_verified
+    assert supported(verifier, sources, ("Luca nutzt Python in Projekten.", 1))
 
 
 def test_unrelated_negation_inside_a_long_row_no_longer_blocks_claims(verifier, sources):
     source = sources[0]
     source.document = "name: Assistent\ndescription: Das Sprachmodell rechnet nie. Ein Dienst liefert die Zahlen."
-    assert verifier.verify_response("Ein Dienst liefert die Zahlen [1].", [source]).is_verified
+    assert supported(verifier, [source], ("Ein Dienst liefert die Zahlen.", 1))
     # The rule that lets this pass also let the opposite of the row pass.
-    assert not verifier.verify_response("Das Sprachmodell rechnet [1].", [source]).is_verified
+    assert not supported(verifier, [source], ("Das Sprachmodell rechnet.", 1))
 
 
 def test_a_negated_claim_still_needs_negated_evidence(verifier, sources):
-    assert not verifier.verify_response("Luca nutzt Python nicht [1].", sources).is_verified
+    assert not supported(verifier, sources, ("Luca nutzt Python nicht.", 1))
 
 
 def test_invented_entity_is_rejected_even_with_a_loaded_corpus(verifier, sources, monkeypatch):
     """The corpus vocabulary must not become a hole in the entity check."""
     monkeypatch.setattr(verifier_service, "cached_corpus_vocabulary", lambda: frozenset({"python", "projekt"}))
-    assert not verifier.verify_response("Luca arbeitet bei Google [1].", sources).is_verified
+    assert not supported(verifier, sources, ("Luca arbeitet bei Google.", 1))
 
 
 @pytest.fixture
@@ -137,16 +139,16 @@ def loaded_corpus(monkeypatch):
 
 
 def test_an_entity_belonging_to_another_row_is_rejected(verifier, sources, loaded_corpus):
-    assert not verifier.verify_response("Das Projekt nutzt Microsoft [1].", sources).is_verified
+    assert not supported(verifier, sources, ("Das Projekt nutzt Microsoft.", 1))
 
 
 def test_ordinary_german_absent_from_a_small_corpus_is_not_an_entity(verifier, sources, loaded_corpus):
     """A 44-row portfolio is not a dictionary; "Jahre" asserts nothing."""
-    assert verifier.verify_response("Luca nutzt Python seit Jahren [1].", sources).is_verified
+    assert supported(verifier, sources, ("Luca nutzt Python seit Jahren.", 1))
 
 
 def test_an_unknown_capitalised_word_is_still_rejected(verifier, sources, loaded_corpus):
-    assert not verifier.verify_response("Luca studierte an der ETH [1].", sources).is_verified
+    assert not supported(verifier, sources, ("Luca studierte an der ETH.", 1))
 
 
 def test_only_cited_evidence_is_compared(verifier, sources):
@@ -154,7 +156,7 @@ def test_only_cited_evidence_is_compared(verifier, sources):
         return [np.array([0.0, 1.0]) if "React" in t else np.array([1.0, 0.0]) for t in texts]
     verifier.embedding_service.generate_embeddings.side_effect = embed
     verifier.embedding_service.embed_documents.side_effect = embed
-    assert not verifier.verify_response("Luca nutzt Python [2].", sources).is_verified
+    assert not supported(verifier, sources, ("Luca nutzt Python.", 2))
 
 
 def compared_with(verifier, document, claim, table="projects", language="de"):
@@ -257,6 +259,18 @@ def test_the_name_stays_only_where_it_is_the_evidence(verifier, claim, expected,
     passages, query = compared_with(verifier, SKILL + "\nyears_of_experience: 3.0", claim, "skills")
     assert query == expected
     assert ("Python" in passages) is (expected == "nutzt Python")
+
+
+@pytest.mark.parametrize("name,claim,expected", [
+    ("HTML5", "Luca kennt HTML5.", ["HTML5"]),
+    ("Swiss Roads 2026", "Luca hat Swiss Roads 2026 entwickelt.", ["Swiss Roads 2026"]),
+    # The 3 is a figure of its own, the 5 is not.
+    ("HTML5", "Luca nutzt HTML5 seit 3 Jahren.", ["years of experience: 3.0"]),
+])
+def test_a_digit_in_the_name_of_a_row_is_no_figure(verifier, name, claim, expected, monkeypatch):
+    monkeypatch.setattr(verifier_service, "cached_subject_names", lambda: frozenset({"luca"}))
+    passages, _ = compared_with(verifier, f"name: {name}\nyears_of_experience: 3.0", claim, "skills")
+    assert passages == expected
 
 
 def test_the_nicht_of_noch_nicht_abgeschlossen_denies_nothing_else(verifier):
@@ -625,5 +639,5 @@ def test_english_age_claims_pass_fact_checks_but_wrong_ages_do_not(verifier, pro
     source = SearchResult(1, 'contact_info', 'Luca', '', 'contact', 'contact', 'contact', 0.8, {})
     source.document = 'full_name: Luca\nage: 23 Jahre alt'
     verb = '' if pronoun == "I'm" else ' am' if pronoun == 'I' else ' is'
-    assert verifier.verify_response(f'{pronoun}{verb} 23 years old [1].', [source], language='en').is_verified
-    assert not verifier.verify_response(f'{pronoun}{verb} 24 years old [1].', [source], language='en').is_verified
+    assert supported(verifier, [source], (f'{pronoun}{verb} 23 years old.', 1), language='en')
+    assert not supported(verifier, [source], (f'{pronoun}{verb} 24 years old.', 1), language='en')
