@@ -280,6 +280,17 @@ def test_the_api_accepts_every_golden_question(language):
     assert sum(bool(q.history) for q in questions) >= 7
 
 
+@pytest.mark.parametrize("language", GOLDEN)
+def test_the_questions_the_chat_suggests_are_measured(language):
+    """Whoever clicks on one of them must not read that there is no answer."""
+    messages = eval_chat.DEFAULT_DATASET.parents[3] / f"frontend/messages/{language}.json"
+    suggested = json.loads(messages.read_text())["ChatbotWidget"]["startQuestions"].values()
+    answered = {q.question.casefold().rstrip("?") for q in golden(GOLDEN[language]).questions
+                if q.reviewed and q.expected_outcome == "answered" and not q.history}
+    assert len(suggested) == 4
+    assert {text.casefold().rstrip("?") for text in suggested} <= answered
+
+
 def test_public_source_labels_resolve_to_reviewed_records():
     root = eval_chat.DEFAULT_DATASET.parent
     dataset = eval_chat.Dataset.model_validate_json(eval_chat.DEFAULT_DATASET.read_bytes())

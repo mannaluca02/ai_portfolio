@@ -109,8 +109,9 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                 <p>
                   Der Server, der die Portfolio-Daten ausliefert und den Chatbot betreibt, läuft bei
                   der Railway Corporation (USA). In seinen Protokollen stehen der Zeitpunkt und die
-                  ersten 50 Zeichen jeder Chat-Frage, aber keine IP-Adressen von Besuchern. Railway
-                  löscht die Protokolle nach 7 Tagen.
+                  ersten 50 Zeichen jeder Chat-Frage, bei einer Anschlussfrage samt dem, worauf sie
+                  sich bezieht, aber keine IP-Adressen von Besuchern. Railway löscht die Protokolle
+                  nach 7 Tagen.
                 </p>
                 <p className="mt-2">
                   Weitere Informationen:{' '}
@@ -172,11 +173,19 @@ export default function DatenschutzPage({params}: {params: {locale: string}}) {
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>Ihre Fragen an den Chatbot</li>
+                  <li>
+                    Ab der zweiten Frage auch die letzten zwei Fragen mit ihren Antworten, damit der
+                    Chatbot versteht, worauf Sie sich beziehen
+                  </li>
                   <li>Zeitpunkt der Anfrage</li>
                   <li>
                     IP-Adresse (zu Rate-Limiting-Zwecken, siehe Abschnitt 5). OpenAI erhält sie nicht.
                   </li>
                 </ul>
+                <p className="mt-2">
+                  Der Gesprächsverlauf wird nicht auf dem Server gespeichert. Er steht nur in Ihrem
+                  Browser, bis Sie die Seite neu laden oder schliessen.
+                </p>
               </div>
 
               <div>

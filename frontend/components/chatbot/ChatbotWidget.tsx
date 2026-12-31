@@ -4,6 +4,7 @@ import {useTranslations, useLocale} from 'next-intl'
 
 import { useState, useEffect, forwardRef, useImperativeHandle, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { chatHistory, MAX_MESSAGE_CHARS } from '@/lib/chat-history'
 import { parseChatResponse, type ChatOutcome } from '@/lib/chat-response'
 
 export interface ChatbotWidgetRef {
@@ -11,6 +12,9 @@ export interface ChatbotWidgetRef {
 }
 
 type ChatMode = 'listen' | 'natural'
+
+// Each of them is a golden question of the backend, so every measurement covers them.
+const START_QUESTIONS = ['work', 'skill', 'project', 'internship'] as const
 
 interface Message {
   id: string
@@ -25,6 +29,29 @@ interface Message {
   outcome?: ChatOutcome
 }
 
+/** On a touch screen the input would open the keyboard, over half of the chat. */
+function focusInside(dialog: HTMLElement | null) {
+  const start = window.matchMedia('(pointer: fine)').matches ? dialog?.querySelector('input') : dialog
+  start?.focus({ preventScroll: true })
+}
+
+/** The page behind the dialog is covered, so Tab goes round in here, in every browser alike. */
+function keepTabInside(event: KeyboardEvent, dialog: HTMLElement) {
+  const stops = Array.from(dialog.querySelectorAll<HTMLElement>('button:enabled, a[href], input, [tabindex="0"]'))
+  const here = stops.indexOf(document.activeElement as HTMLElement)
+  event.preventDefault()
+  stops.at(event.shiftKey ? Math.max(here, 0) - 1 : (here + 1) % stops.length)?.focus()
+}
+
+/** Without a mouse one goes on at the source, not at the top of the page. */
+function focusSource(link: string) {
+  const heading = document.getElementById(link)?.querySelector('h3')
+    ?? document.getElementById(link.split('-')[0])?.querySelector('h2')
+  if (!heading) return
+  heading.tabIndex = -1
+  heading.focus({ preventScroll: true })
+}
+
 const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
   const t = useTranslations('ChatbotWidget')
   const locale = useLocale()
@@ -37,6 +64,9 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const floatingButtonRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     const handleScroll = () => {
@@ -65,16 +95,37 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
     }
   }, [isOpen])
 
-  useImperativeHandle(ref, () => ({
-    open: () => {
-      setIsOpen(true)
+  useEffect(() => {
+    if (isOpen) {
+      focusInside(dialogRef.current)
+      const handleKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') setIsOpen(false)
+        if (event.key === 'Tab' && dialogRef.current) keepTabInside(event, dialogRef.current)
+      }
+      window.addEventListener('keydown', handleKey)
+      document.documentElement.classList.add('chat-open')
+      return () => {
+        window.removeEventListener('keydown', handleKey)
+        document.documentElement.classList.remove('chat-open')
+      }
     }
-  }))
+    // Back to where the visitor was. The floating button is a new one by now.
+    const opener = openerRef.current
+    openerRef.current = null
+    if (opener) (opener.isConnected ? opener : floatingButtonRef.current)?.focus({ preventScroll: true })
+  }, [isOpen])
+
+  const openChat = () => {
+    openerRef.current = document.activeElement as HTMLElement | null
+    setIsOpen(true)
+  }
+
+  useImperativeHandle(ref, () => ({ open: openChat }))
 
   useEffect(() => () => requestRef.current?.abort(), [])
 
-  const handleSendMessage = async () => {
-    const userQuery = inputValue.trim()
+  const handleSendMessage = async (question = inputValue) => {
+    const userQuery = question.trim()
     if (!userQuery || requestRef.current) return
     const controller = new AbortController()
     requestRef.current = controller
@@ -82,15 +133,17 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
     setMessages(previous => [...previous, {
       id: Date.now().toString(), role: 'user', content: userQuery,
     }])
-    setInputValue('')
+    if (question === inputValue) setInputValue('')
     setIsLoading(true)
+    // The button that sent the question disappears or is disabled now.
+    focusInside(dialogRef.current)
     const started = performance.now()
 
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userQuery, mode, language: locale }),
+        body: JSON.stringify({ message: userQuery, history: chatHistory(messages), mode, language: locale }),
         signal: controller.signal,
       })
       if (!response.ok) {
@@ -139,6 +192,7 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 bg-text-light/20 dark:bg-dark-bg/50 backdrop-blur-sm z-[60]"
+            data-lenis-prevent
             onClick={() => setIsOpen(false)}
           />
         )}
@@ -148,14 +202,16 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
       <AnimatePresence>
         {showFloatingButton && !isOpen && (
           <motion.button
+            ref={floatingButtonRef}
+            aria-label={t('open')}
             initial={{ x: 100, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: 100, opacity: 0 }}
             transition={{ duration: 0.3, type: 'spring' }}
-            onClick={() => setIsOpen(true)}
+            onClick={openChat}
             className="fixed bottom-6 right-6 bg-tekhelet text-cream p-4 rounded-full shadow-2xl hover:opacity-90 transition-all transform hover:scale-110 z-50"
           >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg aria-hidden="true" className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
             </svg>
           </motion.button>
@@ -166,24 +222,31 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
       <AnimatePresence>
         {isOpen && (
           <motion.div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-title"
+            tabIndex={-1}
             initial={{ scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             transition={{ duration: 0.3, type: 'spring' }}
-            className="fixed bottom-4 right-4 w-[95vw] sm:w-96 h-[85vh] sm:h-[600px] bg-cream dark:bg-dark-bg-secondary rounded-2xl shadow-2xl overflow-hidden z-[70] border border-cream-dark dark:border-dark-bg flex flex-col"
+            className="fixed bottom-4 right-4 w-[95vw] sm:w-96 h-[85vh] sm:h-[600px] bg-cream dark:bg-dark-bg-secondary rounded-2xl shadow-2xl overflow-hidden z-[70] border border-cream-dark dark:border-dark-bg flex flex-col focus:outline-none"
+            data-lenis-prevent
           >
             {/* Header */}
             <div className="bg-tekhelet text-cream p-4 flex-shrink-0">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
-                  <h3 className="font-medium text-cream">Portfolio Chatbot</h3>
+                  <h3 id="chat-title" className="font-medium text-cream">Portfolio Chatbot</h3>
                 </div>
                 <button
                   onClick={() => setIsOpen(false)}
+                  aria-label={t('close')}
                   className="hover:opacity-80 p-2 rounded-lg transition-opacity"
                 >
-                  <svg className="w-5 h-5 text-cream" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg aria-hidden="true" className="w-5 h-5 text-cream" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
@@ -191,7 +254,12 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
             </div>
 
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-cream dark:bg-dark-bg-secondary" data-lenis-prevent>
+            <div
+              role="log"
+              aria-label={t('conversation')}
+              tabIndex={0}
+              className="flex-1 overflow-y-auto p-4 space-y-4 bg-cream dark:bg-dark-bg-secondary -outline-offset-2"
+            >
               {/* Welcome Message */}
               {messages.length === 0 && (
                 <div className="bg-text-light/5 dark:bg-text-dark/5 rounded-lg p-4">
@@ -201,6 +269,17 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                   <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark">
                     {t('intro')}
                   </p>
+                  <div className="mt-4 space-y-2">
+                    {START_QUESTIONS.map(key => (
+                      <button
+                        key={key}
+                        onClick={() => handleSendMessage(t(`startQuestions.${key}`))}
+                        className="block w-full px-3 py-2.5 text-left text-sm rounded-lg border border-tekhelet/40 dark:border-text-dark/30 text-text-light dark:text-text-dark hover:bg-tekhelet/10 dark:hover:bg-text-dark/10 transition-colors"
+                      >
+                        {t(`startQuestions.${key}`)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -217,7 +296,10 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                         : 'bg-text-light/5 dark:bg-text-dark/5 text-text-light dark:text-text-dark'
                     }`}
                   >
-                    <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                    <p className="text-sm whitespace-pre-wrap">
+                      <span className="sr-only">{message.role === 'user' ? t('you') : 'Chatbot'}: </span>
+                      {message.content}
+                    </p>
 
                     {/* Sources */}
                     {message.sources && message.sources.length > 0 && (
@@ -264,6 +346,8 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                                     detail: { link }
                                   }))
                                 }
+                                // Projects first switches to the tab with the entry
+                                requestAnimationFrame(() => focusSource(link))
                               }, 300)
                             }}
                           >
@@ -271,7 +355,7 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                               <span className="font-medium">[{source.index || index + 1}] {source.title}</span>
                             </div>
                             <div className="flex items-center gap-1 mt-1 text-text-secondary-light dark:text-text-secondary-dark">
-                              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <svg aria-hidden="true" className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                               </svg>
                               {t('details')}
@@ -302,6 +386,7 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
               {isLoading && (
                 <div className="flex justify-start">
                   <div className="bg-text-light/5 dark:bg-text-dark/5 rounded-lg p-3">
+                    <span className="sr-only">{t('loading')}</span>
                     <div className="flex items-center gap-2">
                       <div className="w-2 h-2 bg-tekhelet rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
                       <div className="w-2 h-2 bg-tekhelet rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
@@ -311,7 +396,8 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
+              {/* On a small screen, scrolling here would hide the greeting */}
+              {messages.length > 0 && <div ref={messagesEndRef} />}
             </div>
 
             {/* Input Area */}
@@ -323,15 +409,17 @@ const ChatbotWidget = forwardRef<ChatbotWidgetRef>((props, ref) => {
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleKeyPress}
                   placeholder={t('placeholder')}
-                  disabled={isLoading}
-                  className="flex-1 px-4 py-2 border border-cream-dark dark:border-dark-bg rounded-lg focus:outline-none focus:border-tekhelet bg-cream dark:bg-dark-bg text-text-light dark:text-text-dark disabled:opacity-50"
+                  aria-label={t('question')}
+                  maxLength={MAX_MESSAGE_CHARS}
+                  className="flex-1 min-w-0 px-4 py-2 border border-cream-dark dark:border-dark-bg rounded-lg focus:outline-none focus:border-tekhelet dark:focus:border-text-dark/60 bg-cream dark:bg-dark-bg text-text-light dark:text-text-dark"
                 />
                 <button
-                  onClick={handleSendMessage}
+                  onClick={() => handleSendMessage()}
                   disabled={isLoading || !inputValue.trim()}
+                  aria-label={t('send')}
                   className="bg-tekhelet text-cream px-4 py-2 rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
                   </svg>
                 </button>
